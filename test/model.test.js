@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createImageSearch, providers, reducePhrase, safeTitle } from '../src/images.js'
+import { createImageSearch, imageKey, keepImage, providers, reducePhrase, safeTitle } from '../src/images.js'
 import { frameLabels, pictureActivities, pictureChoices, pictureLabels } from '../src/picture-activities.js'
 import { keywordsFromList, suggestions } from '../src/keywords.js'
 import { roles } from '../src/languages.js'
@@ -105,13 +105,12 @@ test('tries the provider chain, exhausts results before advancing and wraps', as
     else if (url.includes('/fr/search')) data = [{ _id: 2 }]
     else if (url.startsWith('/api/images/pixabay') && url.includes('type=vector')) data = url.endsWith('page=1') ? [pix(1), pix(2)] :
       url.endsWith('page=2') ? [pix(3)] : []
-    else if (url.startsWith('/api/images/pexels')) data = [pix(4)]
     else if (url.includes('wikimedia')) data = { query: { pages: {} } }
     else if (url.includes('openverse')) data = { results: [] }
     else data = []
     return Response.json(data)
   }, async () => {})
-  const config = { pixabay: true, pexels: true }
+  const config = { pixabay: true }
   const card = makeCard('chien', 'dog')
   const seen = []
   for (let i = 0; i < 7; i++) {
@@ -123,13 +122,14 @@ test('tries the provider chain, exhausts results before advancing and wraps', as
   assert.deepEqual(seen, [
     ['arasaac', 1, '1_300.png'], ['arasaac', 1, '2_300.png'],
     ['pixabay_vector', 1, '1.png'], ['pixabay_vector', 1, '2.png'], ['pixabay_vector', 2, '3.png'],
-    ['pexels', 1, '4.png'], ['arasaac', 1, '1_300.png'],
+    ['arasaac', 1, '1_300.png'], ['arasaac', 1, '2_300.png'],
   ])
-  assert.deepEqual(providers.map(({ key }) => key), ['arasaac', 'pixabay_vector', 'wikimedia', 'openverse', 'pixabay_illustration', 'pexels'])
+  assert.deepEqual(providers.map(({ key }) => key), ['arasaac', 'pixabay_vector', 'wikimedia', 'openverse', 'pixabay_illustration'])
   assert.match(calls[0], /fr\/bestsearch\/chien$/)
   assert.ok(calls.some(url => url.includes('type=vector') && url.includes('q=dog')))
   assert.ok(calls.findIndex(url => url.includes('openverse')) < calls.findIndex(url => url.includes('type=illustration')))
-  assert.equal((await search.next(card, 'fr', config, 'photos')).image.provider, 'Pexels')
+  // Saved cards with the old photo filter still search every source.
+  assert.ok(await search.next(card, 'fr', config, 'photos'))
 })
 
 test('filters unsafe provider titles and retries ARASAAC in English', async () => {
@@ -239,4 +239,24 @@ test('selects exact target voices before prefix voices and reports missing voice
   } finally {
     [globalThis.speechSynthesis, globalThis.SpeechSynthesisUtterance] = saved
   }
+})
+
+test('saves a chosen Pixabay picture on the card and keeps cycling from its original link', async () => {
+  const calls = []
+  const image = { url: 'https://pixabay.com/get/g123_640.png', provider: 'Pixabay', providerKey: 'pixabay_vector', author: 'Artist' }
+  const kept = await keepImage(image, async url => { calls.push(url); return new Response('png') }, async (blob, size) => ({ data: 'data:image/png;base64,AA', size }))
+  assert.deepEqual(calls, ['/api/images/file?url=' + encodeURIComponent(image.url)])
+  assert.equal(kept.url, 'data:image/png;base64,AA')
+  assert.equal(imageKey(kept), image.url)
+  const arasaac = { url: 'https://static.arasaac.org/pictograms/1/1_300.png', providerKey: 'arasaac' }
+  assert.equal(await keepImage(arasaac, () => { throw new Error('ARASAAC links do not expire.') }), arasaac)
+})
+
+test('puts bare nouns in a noun column with a heading in the taught language', () => {
+  const list = ['Ich spiele gern = I like playing', 'Fußball = football', 'Tennis = tennis', 'weil es Spaß macht = because it is fun']
+  const frame = organiseLocally(parseVocabulary(list.join('\n'), 'de'), 'de')
+  const nouns = frame.columns.findIndex(column => column.role === 'noun-phrase')
+  assert.equal(frame.columns[nouns].title, 'Nomen')
+  assert.deepEqual(frame.cards.filter(card => card.col === nouns).map(card => card.target), ['Fußball', 'Tennis'])
+  assert.ok(frame.columns.every(column => column.title !== 'Custom'))
 })

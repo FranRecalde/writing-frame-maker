@@ -119,6 +119,10 @@ export function infer(target, lang = 'es', english = '') {
   if (/^(a|an|the|my|your|some)\s/.test(en)) return 'noun-phrase'
   if (/^(with|at|in|near|under|beside|from|without|on|by)\s/.test(en)) return 'prep-phrase'
   if (/^[\p{L}-]+$/u.test(value) && /^(fun|interesting|easy|difficult|boring|good|bad|big|small|relaxing|happy|tired|new|old|beautiful|long|short|nice|quick|slow|kind|expensive|cheap|green|red|blue)$/.test(en)) return 'adjective'
+  // A bare noun: German capitalises nouns; otherwise a one- or two-word English noun with no verb.
+  const words = target.trim().split(/\s+/)
+  if (baseLanguage(lang) === 'de' && words.length <= 3 && /^\p{Lu}/u.test(words.at(-1))) return 'noun-phrase'
+  if (/^\p{L}+(?:\s\p{L}+)?$/u.test(en) && !/^(i|you|he|she|we|they|it)$/.test(en)) return 'noun-phrase'
   return 'custom'
 }
 

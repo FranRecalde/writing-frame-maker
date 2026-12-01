@@ -59,14 +59,11 @@ main { display: block; }
 .label { display: block; font-weight: 700; font-size: 14px; margin: 0 0 6px; }
 #vocabulary { display: block; width: 100%; min-height: 159px; max-height: 50vh; resize: vertical; overflow-wrap: normal; border: 1px solid #ded9e9; border-radius: 9px; background: #faf9fd; padding: 10px; font-size: 14px; line-height: 1.5; color: #382d49; }
 #vocabulary::placeholder { color: #777083; }
-.field-hint, .engine { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.42; }
+.field-hint { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.42; }
 .select-wrap { position: relative; }
 select { appearance: none; width: 100%; background: #fff; border: 1px solid #ded8ea; border-radius: 8px; min-height: 38px; padding: 7px 28px 7px 10px; color: var(--ink); font-size: 14px; font-weight: 600; }
 .select-wrap svg { position: absolute; right: 10px; top: 12px; pointer-events: none; color: var(--muted); }
 .build-button { width: 100%; margin-top: 11px; }
-.engine { display: flex; align-items: center; gap: 7px; justify-content: center; }
-.engine span { width: 7px; height: 7px; background: #8e77bc; border-radius: 50%; }
-.engine span.online { background: #307655; }
 .sample-list { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 13px; }
 .sample-list h3 { margin: 0 0 7px; font-size: 14px; font-weight: 750; }
 .sample { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; margin: 3px 0; text-align: left; padding: 5px 8px; background: #fff; border-radius: 9px; border: 1px solid transparent; }

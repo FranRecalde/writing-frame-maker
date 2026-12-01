@@ -19,11 +19,13 @@ export const roles = {
   'prep-phrase': ['Prepositional phrase (who / where)', 'Con quién o dónde', 'Avec qui ou où', 'Mit wem oder wo'],
   'reason-clause': ['Subordinate clause: because + verb', 'porque…', 'parce que…', 'weil… (Verb am Ende)'],
   connective: ['Connective + extra clause', 'Conector', 'Connecteur', 'Konnektor'],
-  negation: ['Negation'], intensifier: ['Intensifier'], custom: ['Custom'],
+  negation: ['Negation', 'Negación', 'Négation', 'Verneinung'],
+  intensifier: ['Intensifier', 'Intensificador', 'Intensificateur', 'Verstärker'],
+  custom: ['Custom', 'Otras palabras', 'Autres mots', 'Weitere Wörter'],
 }
 const additional = {
-  it: ['Espressione di tempo', 'Verbo di opinione', 'Soggetto + verbo', 'Infinito', 'Gruppo nominale', 'Aggettivo', 'Con chi o dove', 'perché…', 'Connettivo'],
-  pt: ['Expressão de tempo', 'Verbo de opinião', 'Sujeito + verbo', 'Infinitivo', 'Grupo nominal', 'Adjetivo', 'Com quem ou onde', 'porque…', 'Conector'],
+  it: ['Espressione di tempo', 'Verbo di opinione', 'Soggetto + verbo', 'Infinito', 'Gruppo nominale', 'Aggettivo', 'Con chi o dove', 'perché…', 'Connettivo', 'Negazione', 'Intensificatore', 'Altre parole'],
+  pt: ['Expressão de tempo', 'Verbo de opinião', 'Sujeito + verbo', 'Infinitivo', 'Grupo nominal', 'Adjetivo', 'Com quem ou onde', 'porque…', 'Conector', 'Negação', 'Intensificador', 'Outras palavras'],
 }
 export const roleIds = Object.keys(roles)
 export function heading(role, lang) {

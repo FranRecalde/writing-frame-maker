@@ -48,7 +48,6 @@ export const providers = [
   { key: 'wikimedia', name: 'Wikimedia Commons', badge: 'Wikimedia', kind: 'clipart', delay: 250 },
   { key: 'openverse', name: 'Openverse', kind: 'clipart', delay: 1150 },
   { key: 'pixabay_illustration', name: 'Pixabay Illustration', badge: 'Pixabay', kind: 'clipart', delay: 100, config: 'pixabay' },
-  { key: 'pexels', name: 'Pexels', kind: 'photos', delay: 100, config: 'pexels' },
 ]
 
 const httpsUrl = value => typeof value === 'string' && /^https:\/\//i.test(value)
@@ -162,6 +161,7 @@ export function createImageSearch(fetcher = (...args) => fetch(...args), wait = 
   }
 
   async function next(card, lang, configured, filter = card.imageFilter || 'any', cycle = true) {
+    if (!providers.some(provider => provider.kind === filter)) filter = 'any'
     const available = providers.filter(provider => (!provider.config || configured[provider.config]) && (filter === 'any' || filter === provider.kind))
     const terms = { query: card.searchKeyword.trim().toLowerCase(), target: card.target.trim(), lang }
     if (!terms.query) return null
@@ -172,9 +172,9 @@ export function createImageSearch(fetcher = (...args) => fetch(...args), wait = 
       const provider = available[(start + offset) % available.length]
       let page = offset === 0 && current >= 0 ? card.imagePage || 1 : 1
       const results = await list(provider, terms, page).catch(() => [])
-      const index = offset === 0 && current >= 0 ? results.findIndex(item => item.url === card.image.url) : -1
+      const index = offset === 0 && current >= 0 ? results.findIndex(item => item.url === imageKey(card.image)) : -1
       const result = results[index + 1]
-      if (result && result.url !== card.image?.url) return { image: result, imagePage: page }
+      if (result && result.url !== imageKey(card.image)) return { image: result, imagePage: page }
       if (offset === 0 && current >= 0 && index >= 0 && provider.key !== 'arasaac' && page < 50) {
         page++
         const paged = await list(provider, terms, page).catch(() => [])
@@ -189,6 +189,18 @@ export function createImageSearch(fetcher = (...args) => fetch(...args), wait = 
 }
 
 export const imageSearch = createImageSearch()
+
+// The link a picture was found under, even after it has been saved as a data URL.
+export const imageKey = image => image?.remoteUrl ?? image?.url
+
+// Pixabay links expire after about a day, so a chosen Pixabay picture is saved on the card itself.
+export async function keepImage(image, fetcher = (...args) => fetch(...args), resize = resizeImage) {
+  if (!image?.providerKey?.startsWith('pixabay') || image.url.startsWith('data:')) return image
+  const response = await fetcher('/api/images/file?url=' + encodeURIComponent(image.url), { signal: AbortSignal.timeout(8000) })
+  if (!response.ok) throw new Error('Picture could not be saved.')
+  const { data } = await resize(await response.blob(), 400)
+  return { ...image, url: data, remoteUrl: image.url }
+}
 export const usedProviders = cards => [...new Set(cards.map(card => card.image?.provider).filter(Boolean))]
 
 export async function resizeImage(blob, maxSize = 600) {

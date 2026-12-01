@@ -50,59 +50,35 @@ export function Credit({ cards }) {
   </div>
 }
 
-export function KeywordsDrawer({ frame, input, col, row, own, gemini, onAdd, onOwn, onClose }) {
+export function KeywordsDrawer({ frame, input, col, row, own, onAdd, onOwn, onClose }) {
   const column = frame.columns[col]
   const label = languageName(frame.lang, frame.langName)
   const [query, setQuery] = useState('')
   const [target, setTarget] = useState('')
   const [english, setEnglish] = useState('')
-  const [extra, setExtra] = useState([])
-  const [status, setStatus] = useState('')
-  const [loading, setLoading] = useState(false)
   const pairs = parseVocabulary(input, frame.lang, frame.langName, { partial: true })
   const fromList = keywordsFromList(frame, pairs, own, col, row)
   const suggested = suggestions(frame.lang, column.role)
   const inColumn = new Set(frame.cards.filter(card => card.col === col && card.row === row).map(pairKey))
   const render = entries => {
     const results = entries.filter(pair => matchesPair(pair, query))
-    return results.length ? results.map(pair => {
+    return results.length > 0 && results.map(pair => {
       const key = pairKey(pair)
       const added = inColumn.has(key)
       return <button type="button" className="phrase" key={key} disabled={added} onClick={() => onAdd(pair.target, pair.english)}>
         <span><strong lang={frame.lang}>{pair.target}</strong><small>{pair.english}</small></span>
         <span className="phrase-add">{added ? 'In column' : 'Add'}</span>
       </button>
-    }) : <p className="empty">No matching words.</p>
+    })
   }
-  async function suggestMore() {
-    setLoading(true)
-    setStatus('')
-    try {
-      const existing = [...frame.cards.filter(card => card.target.trim() && card.english.trim()).map(card => ({
-        target: card.target, english: card.english, role: frame.columns[card.col].role,
-      })), ...suggested, ...extra].slice(0, 100)
-      const response = await fetch('/api/keywords', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(39_000),
-        body: JSON.stringify({ lang: frame.lang, langName: frame.langName, role: column.role,
-          heading: column.title || roles[column.role][0], existing }),
-      })
-      if (!response.ok) throw new Error()
-      const { items } = await response.json()
-      setExtra(previous => [...new Map([...previous, ...items].map(pair => [pairKey(pair), pair])).values()])
-      if (!items.length) setStatus('No new suggestions returned.')
-    } catch { setStatus('Gemini suggestions are unavailable. Try again later.') }
-    finally { setLoading(false) }
-  }
+  const ownInColumn = own.filter(pair => pair.role === column.role)
+  const nothing = ![fromList, suggested, ownInColumn].some(entries => entries.some(pair => matchesPair(pair, query)))
   return <Modal title="Key words" subtitle={(column.title || 'Untitled column') + ' · Track ' + (row + 1)} onClose={onClose} className="drawer">
     <label className="search-field"><Search size={18} /><input autoFocus value={query} onChange={e => setQuery(e.target.value)}
       placeholder={'Search in ' + label + ' or English'} aria-label="Search key words" /></label>
     <div className="drawer-scroll">
       <section className="phrase-group"><h3>From your list</h3>{render(fromList)}</section>
-      <section className="phrase-group"><h3>Suggested</h3>
-        {render([...new Map([...suggested, ...extra].map(pair => [pairKey(pair), pair])).values()])}
-        {gemini && <button type="button" className="btn secondary" onClick={suggestMore} disabled={loading}>{loading ? 'Finding suggestions…' : 'Suggest more'}</button>}
-        {status && <p className="field-hint" role="status">{status}</p>}
-      </section>
+      <section className="phrase-group"><h3>Suggested</h3>{render(suggested)}</section>
       <section className="phrase-group"><h3>Add your own</h3>
         <form className="stacked-fields" onSubmit={e => {
           e.preventDefault()
@@ -117,15 +93,16 @@ export function KeywordsDrawer({ frame, input, col, row, own, gemini, onAdd, onO
           <label>English<input required maxLength={500} value={english} onChange={e => setEnglish(e.target.value)} /></label>
           <button className="btn primary">Save and add</button>
         </form>
-        {render(own.filter(pair => pair.role === column.role))}
+        {render(ownInColumn)}
       </section>
+      {nothing && <p className="empty">No matching words.</p>}
     </div>
   </Modal>
 }
 
 export function ImageDialog({ card, lang, configured, onSave, onQuery, onClose }) {
   const [query, setQuery] = useState(card.searchKeyword)
-  const [search, setSearch] = useState({ query: card.searchKeyword, filter: card.imageFilter ?? 'any' })
+  const [search, setSearch] = useState({ query: card.searchKeyword, filter: 'any' })
   const [groups, setGroups] = useState({})
   const filtered = providers.filter(provider => search.filter === 'any' || provider.kind === search.filter)
   useEffect(() => {
@@ -152,9 +129,6 @@ export function ImageDialog({ card, lang, configured, onSave, onQuery, onClose }
         value={query} onChange={e => setQuery(e.target.value)} maxLength={100} placeholder="e.g. football" required /></label>
       <button className="btn primary" disabled={!query.trim()}>Search</button>
     </form>
-    <label className="filter-field">Source filter<select value={search.filter} onChange={e => submit(e.target.value)}>
-      <option value="any">Anything</option><option value="clipart">Clipart only</option><option value="photos">Photos only</option>
-    </select></label>
     {filtered.map(provider => {
       const group = groups[provider.key]
       const message = provider.config && !configured[provider.config] ? 'Not configured' : !search.query ? 'Enter an English keyword' :
@@ -220,7 +194,7 @@ export function ExportDialog({ frame, onClose, onNotify }) {
     {step === 1 && <>
       <div className="export-choices">
         <button type="button" className="btn secondary" onClick={() => { setImages(false); setStep(3) }}>Without images</button>
-        <button type="button" className="btn secondary" disabled={!hasImages} onClick={() => { setImages(true); setStep(2) }}>With images</button>
+        <button type="button" className="btn secondary" disabled={!hasImages} onClick={() => { setImages(true); setSelected(previous => new Set([...previous, ...pictureChoices])); setStep(2) }}>With images</button>
       </div>
       {!hasImages && <p className="field-hint">Add a picture to at least one card to export with images.</p>}
     </>}
@@ -418,7 +392,9 @@ export function Presentation({ frame, onClose }) {
     try {
       for (let pass = 0; pass < times && playback.current === current; pass++) {
         for (const item of items) {
-          if (!await utter(item.target, frame.lang, item)) return
+          // Without a voice for the taught language, still read the English when it is switched on.
+          const target = await utter(item.target, frame.lang, item)
+          if (!target && (!sound.english || playback.current !== current)) return
           if (sound.english && item.english && !await utter(item.english, 'en', item)) return
         }
         if (pass + 1 < times && playback.current === current) {

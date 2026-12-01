@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, BookOpen, Check, ChevronDown, Columns3, Download, GripVertical, ImagePlus, Layers3, LayoutGrid, Move, PencilLine, Play, Plus, RefreshCw, Search, Upload, Rows3, Sparkles, Trash2, X } from 'lucide-react'
 import { readyCards } from './activities.js'
-import { imageSearch, reducePhrase, resizeImage } from './images.js'
+import { imageSearch, keepImage, reducePhrase, resizeImage } from './images.js'
 import { baseLanguage, germanReason, heading, languageName, languages, roleIds, roles, validLanguage } from './languages.js'
 import { pairKey } from './keywords.js'
 import { colors, gridTracks, loadSample, makeCard, migrateFrame, organiseLocally, parseVocabulary, sampleText } from './model.js'
@@ -98,14 +98,11 @@ function App() {
   const [custom, setCustom] = useState(!Object.hasOwn(languages, initial.frame.lang) || Boolean(initial.frame.langName))
   const [draftCode, setDraftCode] = useState(custom ? initial.frame.lang : '')
   const [draftName, setDraftName] = useState(initial.frame.langName ?? '')
-  const gemini = configured.gemini
   const langName = languageName(frame.lang, frame.langName)
   const supportsSamples = ['es', 'fr', 'de'].includes(baseLanguage(frame.lang))
   const [own, setOwn] = useState(() => {
     try { return JSON.parse(localStorage.getItem('writing-frame-keywords')) ?? {} } catch { return {} }
   })
-  const [busy, setBusy] = useState(false)
-  const [importNote, setImportNote] = useState('')
   const [importError, setImportError] = useState('')
   const [saveError, setSaveError] = useState(false)
   const [modal, setModal] = useState(null)
@@ -155,7 +152,6 @@ function App() {
     setFrame(next)
     setInput(sampleText(next))
     setSample(index)
-    setImportNote('')
     setImportError('')
     notify('Loaded ' + next.name + '.', () => {
       setFrame(previous.frame)
@@ -163,43 +159,24 @@ function App() {
       setSample(previous.sample)
     })
   }
-  async function build(event) {
+  function build(event) {
     event.preventDefault()
-    setImportNote('')
     setImportError('')
-    setBusy(true)
     const previous = frame
     try {
       if (custom && (!validLanguage(draftCode.trim()) || !draftName.trim())) throw new Error('Enter a language name and a valid BCP-47 code.')
-      let next
-      if (sample !== null) {
-        next = loadSample(sample, frame.lang, frame.langName)
-      } else {
-        if (gemini) {
-          try {
-            const response = await fetch('/api/categorise', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: input, lang: frame.lang, langName: frame.langName }), signal: AbortSignal.timeout(39_000) })
-            if (!response.ok) throw new Error('Gemini unavailable')
-            const { columns, items } = await response.json()
-            next = { name: 'My sentence builder', lang: frame.lang, langName: frame.langName, columns, rows: 1,
-              cards: items.map(item => makeCard(item.target, item.english, item.columnIndex, 0, item.searchKeyword)) }
-          } catch {
-            setImportNote('Gemini was unavailable. The local organiser was used.')
-          }
-        }
-        next ??= organiseLocally(parseVocabulary(input, frame.lang, frame.langName), frame.lang, frame.langName)
-      }
+      const next = organiseLocally(parseVocabulary(input, frame.lang, frame.langName), frame.lang, frame.langName)
+      if (sample !== null) next.name = lessons[sample].name
       setFrame(next)
       notify('Sentence builder created. Review the columns before presenting.', () => setFrame(previous))
       if (window.innerWidth < 880) workspace.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (error) {
       setImportError(error.message)
-    } finally {
-      setBusy(false)
     }
   }
   async function findPicture(card, cycle, quiet = false) {
-    const result = await imageSearch.next(card, frame.lang, configured, undefined, cycle)
+    let result = await imageSearch.next(card, frame.lang, configured, undefined, cycle)
+    if (result) result = { ...result, image: await keepImage(result.image).catch(() => result.image) }
     if (result) updateCard(card.id, current => current.image === card.image && current.searchKeyword === card.searchKeyword &&
       current.target === card.target && current.imageFilter === card.imageFilter ? { ...current, ...result } : current)
     else if (!quiet) notify('No other pictures found for ' + (card.searchKeyword || card.english || 'this card') + '.')
@@ -300,7 +277,7 @@ function App() {
             <div className="setup-heading"><span className="setup-icon"><PencilLine size={19} /></span><div><h2>Vocabulary</h2><p>{langName} and English pairs</p></div></div>
             <form onSubmit={build} className="setup-form">
               <label className="label" htmlFor="language">Language you teach</label>
-              <div className="select-wrap"><select id="language" value={custom ? 'other' : frame.lang} disabled={busy} onChange={e => {
+              <div className="select-wrap"><select id="language" value={custom ? 'other' : frame.lang} onChange={e => {
                 const code = e.target.value
                 setCustom(code === 'other')
                 if (code !== 'other') changeLanguage(code)
@@ -310,28 +287,26 @@ function App() {
                 <option value="other">Other…</option>
               </select><ChevronDown size={15} /></div>
               {custom && <div className="custom-language">
-                <label>Language name<input value={draftName} required maxLength={80} disabled={busy} onChange={e => {
+                <label>Language name<input value={draftName} required maxLength={80} onChange={e => {
                   setDraftName(e.target.value)
                   if (validLanguage(draftCode.trim()) && e.target.value.trim()) changeLanguage(draftCode.trim(), e.target.value.trim())
                 }} /></label>
-                <label>BCP-47 code<input value={draftCode} required maxLength={50} placeholder="e.g. cy" disabled={busy} onChange={e => {
+                <label>BCP-47 code<input value={draftCode} required maxLength={50} placeholder="e.g. cy" onChange={e => {
                   setDraftCode(e.target.value)
                   if (validLanguage(e.target.value.trim()) && draftName.trim()) changeLanguage(e.target.value.trim(), draftName.trim())
                 }} /></label>
               </div>}
               <label className="label" htmlFor="vocabulary">Paste your list</label>
-              <textarea id="vocabulary" value={input} disabled={busy} rows={8} maxLength={26000}
+              <textarea id="vocabulary" value={input} rows={8} maxLength={26000}
                 placeholder={langName + ' phrase = English translation'}
-                onChange={e => { setInput(e.target.value); setSample(null); setImportError(''); setImportNote('') }} />
+                onChange={e => { setInput(e.target.value); setSample(null); setImportError('') }} />
               <p className="field-hint">Separate pairs with =, a comma, a tab, a spaced dash, or alternating lines.</p>
-              <button type="submit" className="btn primary build-button" disabled={busy || !input.trim()}><Sparkles size={17} /> {busy ? 'Organising vocabulary…' : 'Build sentence frame'}</button>
-              <p className="engine"><span className={gemini ? 'online' : ''} />{gemini ? 'Gemini connected' : 'Local organiser'}</p>
-              {importNote && <p className="field-hint" role="status">{importNote}</p>}
+              <button type="submit" className="btn primary build-button" disabled={!input.trim()}><Sparkles size={17} /> Build sentence frame</button>
               {importError && <p className="error" role="alert">{importError}</p>}
             </form>
             <div className="sample-list"><h3>Try a sample</h3>
               {!supportsSamples && <p className="field-hint">Samples are available in Spanish, French and German.</p>}
-              {lessons.map((lesson, i) => <button type="button" className="sample" key={lesson.name} disabled={busy || !supportsSamples} aria-pressed={sample === i} onClick={() => chooseSample(i)}>
+              {lessons.map((lesson, i) => <button type="button" className="sample" key={lesson.name} disabled={!supportsSamples} aria-pressed={sample === i} onClick={() => chooseSample(i)}>
                 <span className={'sample-icon ' + colors[i]}><BookOpen size={15} /></span><span><strong>{lesson.name}</strong></span>
                 {sample === i && <Check size={15} className="sample-check" />}
               </button>)}
@@ -418,12 +393,15 @@ function App() {
     {modal?.type === 'present' && <Presentation frame={frame} onClose={closeModal} />}
     {modal?.type === 'export' && <ExportDialog frame={frame} onClose={closeModal} onNotify={notify} />}
     {modal?.type === 'keywords' && <KeywordsDrawer frame={frame} input={input} col={modal.col} row={modal.row}
-      own={own[frame.lang.toLowerCase()] ?? []} gemini={gemini}
+      own={own[frame.lang.toLowerCase()] ?? []}
       onAdd={(target, english) => addCard(modal.col, modal.row, target, english)} onOwn={saveKeyword} onClose={closeModal} />}
     {modal?.type === 'image' && activeCard && <ImageDialog card={activeCard} lang={frame.lang} configured={configured}
-      onClose={closeModal} onQuery={patch => updateCard(activeCard.id, patch)} onSave={patch => {
-        updateCard(activeCard.id, patch)
+      onClose={closeModal} onQuery={patch => updateCard(activeCard.id, patch)} onSave={async patch => {
+        const id = activeCard.id
         closeModal()
+        if (!patch.image) return updateCard(id, patch)
+        try { updateCard(id, { ...patch, image: await keepImage(patch.image) }) }
+        catch { notify('This picture could not be saved. Try another one.') }
       }} />}
     {modal?.type === 'move' && activeCard && <MoveDialog card={activeCard} frame={frame} onClose={closeModal} onMove={(col, row) => {
       moveCard(activeCard.id, col, row)
