@@ -6,6 +6,7 @@ import { arasaacCredit, imageSearch, providers, usedProviders } from './images.j
 import { baseLanguage, germanReason, languageName, roles } from './languages.js'
 import { keywordsFromList, matchesPair, pairKey, suggestions } from './keywords.js'
 import { frameLabels, pictureActivities, pictureChoices, pictureLabels } from './picture-activities.js'
+import { ClassroomGame, classroomGames } from './classroom-games.jsx'
 
 export function IconButton({ label, children, className = '', ...props }) {
   return <button type="button" title={label} aria-label={label} className={'icon-btn ' + className} {...props}>{children}</button>
@@ -299,12 +300,12 @@ export function Presentation({ frame, onClose }) {
   const [englishMask, setEnglishMask] = useState('full')
   const [images, setImages] = useState(true)
   const [zoom, setZoom] = useState(1)
-  const [fit, setFit] = useState({ scale: 1, width: 0, height: 0 })
   const [fullscreen, setFullscreen] = useState(false)
   const [audioError, setAudioError] = useState('')
   const [sound, setSound] = useState(soundSettings)
   const [voices, setVoices] = useState(() => matchingVoices(frame.lang))
   const [mode, setMode] = useState('normal')
+  const [classroomGame, setClassroomGame] = useState(null)
   const [chosen, setChosen] = useState([])
   const [speaking, setSpeaking] = useState([])
   const [exercise, setExercise] = useState(null)
@@ -315,8 +316,6 @@ export function Presentation({ frame, onClose }) {
   const [playing, setPlaying] = useState(false)
   const [paused, setPaused] = useState(false)
   const wrap = useRef(null)
-  const stage = useRef(null)
-  const board = useRef(null)
   const playback = useRef(null)
   const name = languageName(frame.lang, frame.langName)
   const synth = window.speechSynthesis
@@ -324,19 +323,6 @@ export function Presentation({ frame, onClose }) {
   const game = mode === 'listen' || mode === 'dictation'
   const hasImages = frame.cards.some(card => card.image)
   const revealIds = new Set(revealed ? exercise?.chunks.map(card => card.id) : [])
-  useLayoutEffect(() => {
-    const measure = () => {
-      const width = board.current.offsetWidth
-      const height = board.current.offsetHeight
-      const scale = Math.min((stage.current.clientWidth - 38) / width, (stage.current.clientHeight - 36) / height, 1.65)
-      setFit({ scale: Math.max(0.03, scale), width, height })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(stage.current)
-    observer.observe(board.current)
-    return () => observer.disconnect()
-  }, [])
   useEffect(() => {
     const change = () => setFullscreen(document.fullscreenElement === wrap.current)
     const voiceChange = () => setVoices(matchingVoices(frame.lang))
@@ -369,6 +355,20 @@ export function Presentation({ frame, onClose }) {
     setSpeaking([])
     setPlaying(false)
     setPaused(false)
+  }
+  function toggleSound() {
+    if (sound.enabled) stop()
+    setAudioError('')
+    setSetting('enabled', !sound.enabled)
+  }
+  function playGamePhrase(phrase, side, lang, name) {
+    if (!sound.enabled) return
+    synth?.cancel()
+    setAudioError('')
+    speak(phrase[side], side === 'target' ? lang : 'en', {
+      rate: sound.rate, voiceURI: side === 'target' ? sound.voices[lang] : undefined,
+      name: side === 'target' ? name : undefined, onError: setAudioError,
+    })
   }
   async function play(items, { hide = false, times = 1 } = {}) {
     stop()
@@ -459,9 +459,15 @@ export function Presentation({ frame, onClose }) {
   function shortcuts(event) {
     if (event.key === 'Escape') {
       event.preventDefault()
-      onClose()
+      if (classroomGame) {
+        stop()
+        setAudioError('')
+        setClassroomGame(null)
+        wrap.current.focus()
+      } else onClose()
       return
     }
+    if (classroomGame) return
     if (event.altKey || event.ctrlKey || event.metaKey || event.target.matches('input,select,textarea')) return
     if (event.key.toLowerCase() === 'r') {
       event.preventDefault()
@@ -471,12 +477,12 @@ export function Presentation({ frame, onClose }) {
       space()
     }
   }
-  const scale = fit.scale * zoom
   const masksForTarget = hasImages ? [...masks, ['pictures', 'Pictures only']] : masks
   return <div className="presentation" ref={wrap} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="presentation-title" onKeyDown={shortcuts}>
     <header className="present-header">
       <div><span className="present-label"><BookOpen size={15} /> Classroom view</span><h1 id="presentation-title">{frame.name || 'My sentence builder'}</h1></div>
       <div className="present-controls">
+        {!classroomGame && <>
         {[[name, targetMask, setTargetMask, masksForTarget], ['English', englishMask, setEnglishMask, masks]].map(([label, value, update, choices], i) =>
           <label key={i}>{label}<select value={value} onChange={e => update(e.target.value)}>
             {choices.map(([value, description]) => <option key={value} value={value}>{description}</option>)}
@@ -490,6 +496,7 @@ export function Presentation({ frame, onClose }) {
           <IconButton label="Auto fit" onClick={() => setZoom(1)}><ScanLine size={17} /></IconButton>
           <IconButton label="Zoom in" onClick={() => setZoom(n => Math.min(3, n + 0.2))}><ZoomIn size={17} /></IconButton>
         </div>
+        </>}
         {document.fullscreenEnabled && <IconButton label={fullscreen ? 'Exit full screen' : 'Enter full screen'} onClick={() => {
           const request = fullscreen ? document.exitFullscreen() : wrap.current.requestFullscreen()
           request.catch(() => {})
@@ -497,11 +504,17 @@ export function Presentation({ frame, onClose }) {
         <IconButton label="Close presentation" onClick={onClose}><X size={19} /></IconButton>
       </div>
     </header>
+    <nav className="class-game-nav" aria-label="Classroom activities">
+      {[[null, 'Sentence builder'], ...classroomGames].map(([id, label]) => <button key={label} type="button"
+        className={'btn ' + (classroomGame === id ? 'primary' : 'secondary')} aria-pressed={classroomGame === id}
+        onClick={() => { stop(); setAudioError(''); setClassroomGame(id) }}>{label}</button>)}
+    </nav>
+    {audioError && <div className="present-error" role="status">{audioError} <IconButton label="Dismiss audio message" onClick={() => setAudioError('')}><X size={14} /></IconButton></div>}
+    {classroomGame ? <ClassroomGame key={classroomGame} game={classroomGame} frame={frame} name={name}
+      audio={{ enabled: sound.enabled, toggle: toggleSound, play: playGamePhrase, stop: () => { stop(); setAudioError('') } }} /> : <>
     <div className="present-toolbar present-controls">
-      <button type="button" className="btn secondary" aria-pressed={sound.enabled} onClick={() => {
-        if (sound.enabled) stop()
-        setSetting('enabled', !sound.enabled)
-      }}><Volume2 size={17} /> Sound {sound.enabled ? 'on' : 'off'}</button>
+      <button type="button" className="btn secondary" aria-pressed={sound.enabled} onClick={toggleSound}>
+        <Volume2 size={17} /> Sound {sound.enabled ? 'on' : 'off'}</button>
       <label>{name} voice<select value={voices.some(voice => voice.voiceURI === sound.voices[frame.lang]) ? sound.voices[frame.lang] : ''}
         onChange={e => setSetting('voices', { ...sound.voices, [frame.lang]: e.target.value })}>
         <option value="">{voices.length ? 'Automatic' : 'No installed voice'}</option>
@@ -525,11 +538,8 @@ export function Presentation({ frame, onClose }) {
       <button type="button" className="btn secondary" onClick={randomSentence}>Random sentence</button>
       {playing && <button type="button" className="btn secondary" onClick={space}>{paused ? 'Resume' : 'Pause'}</button>}
     </div>
-    {audioError && <div className="present-error" role="status">{audioError} <IconButton label="Dismiss audio message" onClick={() => setAudioError('')}><X size={14} /></IconButton></div>}
-    <div className="present-stage" ref={stage}>
-      <div className="present-size" style={{ width: fit.width * scale, height: fit.height * scale }}>
-        <div className="present-board" ref={board} style={{ width: frame.columns.length * 238, transform: 'scale(' + scale + ')' }}>
-          <div className="present-grid" style={{ gridTemplateColumns: 'repeat(' + frame.columns.length + ', minmax(0, 1fr))' }}>
+    <div className="present-stage">
+      <div className="present-grid" style={{ '--present-columns': frame.columns.length, '--present-zoom': zoom }}>
             {frame.columns.map((col, index) => <div key={index} className={'present-column ' + colors[index % colors.length]}>
               <h2 lang={frame.lang}>{col.title || 'Untitled column'}</h2>
               <small>{roles[col.role][0]}</small>
@@ -560,8 +570,6 @@ export function Presentation({ frame, onClose }) {
                 })}
               </div>)}
             </div>)}
-          </div>
-        </div>
       </div>
     </div>
     {(mode === 'build' || revealed && exercise) && <div className="sentence-strip" aria-live="polite">
@@ -569,5 +577,6 @@ export function Presentation({ frame, onClose }) {
       {mode === 'build' && <button type="button" className="btn primary" disabled={!trackSelection || !sound.enabled} onClick={() => play([trackSelection])}>Play sentence</button>}
     </div>}
     {(images || targetMask === 'pictures') && hasImages && <footer className="present-credit"><Credit cards={frame.cards} /></footer>}
+    </>}
   </div>
 }
