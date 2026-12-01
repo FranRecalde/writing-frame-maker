@@ -1,3 +1,5 @@
+import { baseLanguage, languageName } from './languages.js'
+import { pictureSlides } from './picture-activities.js'
 import { gridTracks, maskText, slug } from './model.js'
 
 export const sections = [
@@ -7,14 +9,15 @@ export const sections = [
   { id: 'reading', title: 'Reading', tasks: ['Reading text', 'Find the Spanish', 'True or false', 'Gap fill with word bank', 'Multiple choice A to D', 'Correct the English'] },
   { id: 'writing', title: 'Writing', tasks: ['Reorder the chunks', 'Complete the sentences', 'Translate into Spanish'] },
 ]
+export const lessonSections = frame => sections.map(section => ({ ...section, tasks: section.tasks.map(task => task.replaceAll('Spanish', languageName(frame.lang, frame.langName))) }))
 export const allChoices = sections.flatMap(({ id, tasks }) => tasks.map((_, i) => id + ':' + i))
 export const frameMasks = [
   ['full', 'full'], ['full', 'vowels'], ['full', 'initials'], ['full', 'hidden'],
   ['vowels', 'full'], ['initials', 'full'], ['hidden', 'full'],
 ]
-export const readyCards = frame => frame.cards.filter(card => card.spanish.trim() && card.english.trim())
+export const readyCards = frame => frame.cards.filter(card => card.target.trim() && card.english.trim())
 
-function shuffler(seed) {
+export function shuffler(seed) {
   return function shuffle(values) {
     const result = [...values]
     for (let i = result.length - 1; i > 0; i--) {
@@ -30,14 +33,20 @@ const unique = values => [...new Set(values)]
 const trimSentence = text => text.trim().replace(/[.]+$/, '')
 const capitalize = text => text.replace(/^(\P{L}*)(\p{L})/u, (_, head, letter) => head + letter.toUpperCase())
 const punctuate = text => text && !/[.!?…]$/.test(text) ? text + '.' : text
-function phrase(chunks, lang, omit = -1) {
-  return chunks.map((card, i) => i === omit ? '__________' : card[lang].trim()).join(' ').replace(/\s+([,.!?;:])/g, '$1')
+function phrase(chunks, field, omit = -1, lang) {
+  const german = field === 'target' && baseLanguage(lang) === 'de'
+  return chunks.map((card, i) => {
+    const value = i === omit ? '__________' : card[field].trim()
+    const clause = /^(weil|denn|da|aber|sondern)\s/i.test(card[field])
+    const afterSubordinate = /^weil\s/i.test(chunks[i - 1]?.[field] ?? '') && /^(und|aber|oder)\s/i.test(card[field])
+    return german && i > 0 && (clause || afterSubordinate) && !/[,;:]$/.test(chunks[i - 1][field].trim()) ? ', ' + value : value
+  }).join(' ').replace(/\s+([,.!?;:])/g, '$1')
 }
 
-function sentence(chunks) {
+export function sentence(chunks, lang) {
   return {
     chunks,
-    spanish: punctuate(capitalize(phrase(chunks, 'spanish'))),
+    target: punctuate(capitalize(phrase(chunks, 'target', -1, lang))),
     english: punctuate(capitalize(phrase(chunks, 'english'))),
   }
 }
@@ -45,7 +54,7 @@ function sentence(chunks) {
 export function generateSentences(frame, seed, limit = 4) {
   const shuffle = shuffler(seed)
   const sets = gridTracks(frame, readyCards(frame)).map(track => track.filter(cell => cell.length)
-    .map(cell => shuffle([...new Map(cell.map(card => [card.spanish.trim() + '\n' + card.english.trim(), card])).values()])))
+    .map(cell => shuffle([...new Map(cell.map(card => [card.target.trim() + '\n' + card.english.trim(), card])).values()])))
   const gcd = (a, b) => b === 0n ? a : gcd(b, a % b)
   const tracks = shuffle(sets.filter(track => track.length)).map(track => {
     const total = track.reduce((count, cell) => count * BigInt(cell.length), 1n)
@@ -69,8 +78,8 @@ export function generateSentences(frame, seed, limit = 4) {
         cursor /= size
         return card
       })
-      const item = sentence(chunks)
-      const key = item.spanish + '\n' + item.english
+      const item = sentence(chunks, frame.lang)
+      const key = item.target + '\n' + item.english
       if (!seen.has(key)) {
         seen.add(key)
         result.push(item)
@@ -110,7 +119,10 @@ export function framePages(frame) {
   return pages
 }
 
-export function buildDeck(frame, seed, choices = allChoices) {
+export function buildDeck(frame, seed, choices = allChoices, options = {}) {
+  const labels = lessonSections(frame)
+  const label = languageName(frame.lang, frame.langName)
+  const localize = text => text.replaceAll('Spanish', label)
   const include = new Set(choices)
   const shuffle = shuffler(seed + 4973)
   const cards = readyCards(frame)
@@ -120,8 +132,8 @@ export function buildDeck(frame, seed, choices = allChoices) {
   const selected = (id, index) => include.has(id + ':' + index)
   const pair = (id, index, subtitle, rows, answers, extras = {}) => {
     if (!selected(id, index)) return
-    const title = sections.find(section => section.id === id).tasks[index]
-    slides.push({ id, title, subtitle, rows: rows.length ? rows : ['Add more distinct chunks to create this exercise.'], ...extras })
+    const title = labels.find(section => section.id === id).tasks[index]
+    slides.push({ id, title, subtitle: localize(subtitle), rows: rows.length ? rows : ['Add more distinct chunks to create this exercise.'], ...extras })
     slides.push({ id, title: title + ' — Answers', subtitle: 'Review as a class', rows: answers.length ? answers : ['No prompts for this grid.'], answer: true })
   }
 
@@ -129,24 +141,24 @@ export function buildDeck(frame, seed, choices = allChoices) {
     if (!selected('frames', i)) return
     const pages = framePages(frame)
     pages.forEach((page, index) => slides.push({ id: 'frames',
-      title: sections[0].tasks[i] + (pages.length > 1 ? ' (' + (index + 1) + '/' + pages.length + ')' : ''),
+      title: labels[0].tasks[i] + (pages.length > 1 ? ' (' + (index + 1) + '/' + pages.length + ')' : ''),
       page, languages }))
   })
 
   for (let i = 0; i < 12; i++) {
     const sources = i < 6 ? chunks : sentences
-    const spanishTarget = Math.floor(i / 3) % 2 === 1
-    const to = spanishTarget ? 'spanish' : 'english'
-    const from = spanishTarget ? 'english' : 'spanish'
+    const targetTarget = Math.floor(i / 3) % 2 === 1
+    const to = targetTarget ? 'target' : 'english'
+    const from = targetTarget ? 'english' : 'target'
     const mode = ['vowels', 'initials', 'hidden'][i % 3]
-    pair('translation', i, 'Task ' + (i + 1) + '  ·  Translate into ' + (spanishTarget ? 'Spanish' : 'English'),
+    pair('translation', i, 'Task ' + (i + 1) + '  ·  Translate into ' + (targetTarget ? 'Spanish' : 'English'),
       sources.map(item => [item[from], maskText(item[to], mode) || '________________________________']),
       sources.map(item => [item[from], item[to]]))
   }
 
   const targets = sentences.slice(0, 3)
   const gapIndex = item => Math.min(item.chunks.length - 1, Math.floor(item.chunks.length / 2))
-  const blank = item => punctuate(capitalize(phrase(item.chunks, 'spanish', gapIndex(item))))
+  const blank = item => punctuate(capitalize(phrase(item.chunks, 'target', gapIndex(item), frame.lang)))
   const words = text => text.match(/[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}]+)*/gu) ?? []
   const permute = (values, separator) => {
     const mixed = shuffle(values)
@@ -154,13 +166,13 @@ export function buildDeck(frame, seed, choices = allChoices) {
     return mixed.join(separator)
   }
   const targetCards = new Set(targets.flatMap(item => item.chunks.map(card => card.id)))
-  const targetWords = unique(targets.flatMap(item => words(item.spanish.toLowerCase())))
+  const targetWords = unique(targets.flatMap(item => words(item.target.toLowerCase())))
   const distractorWords = shuffle(unique(cards.filter(card => !targetCards.has(card.id))
-    .flatMap(card => words(card.spanish.toLowerCase())))).filter(word => !targetWords.includes(word)).slice(0, 8)
+    .flatMap(card => words(card.target.toLowerCase())))).filter(word => !targetWords.includes(word)).slice(0, 8)
   const listenRows = [
-    targets.map(item => maskText(item.spanish, 'vowels')),
-    targets.map(item => maskText(item.spanish, 'initials')),
-    targets.map(item => permute(words(item.spanish.toLowerCase()), '  /  ')),
+    targets.map(item => maskText(item.target, 'vowels')),
+    targets.map(item => maskText(item.target, 'initials')),
+    targets.map(item => permute(words(item.target.toLowerCase()), '  /  ')),
     targets.map(() => '________________________________________'),
     targets.map(() => '________________________________________'),
     targets.map(blank),
@@ -168,18 +180,21 @@ export function buildDeck(frame, seed, choices = allChoices) {
   const listenInstructions = ['Write the missing Spanish vowels.', 'Use the initials to write what you hear.',
     'Listen and put the words in order.', 'Use the word cloud to reconstruct the sentences.',
     'Write each sentence as you hear it.', 'Listen and fill each gap with the missing Spanish chunk.']
-  listenRows.forEach((rows, i) => pair('listening', i, listenInstructions[i], rows, targets.map(item => item.spanish), {
-    script: targets.map(item => item.spanish), ...(i === 3 ? { cloud: shuffle([...targetWords, ...distractorWords]) } : {}),
+  listenRows.forEach((rows, i) => pair('listening', i, listenInstructions[i], rows, targets.map(item => item.target), {
+    script: targets.map(item => item.target), ...(i === 3 ? { cloud: shuffle([...targetWords, ...distractorWords]) } : {}),
   }))
 
   if (sentences.length) {
     const letterParts = Array.from({ length: 4 }, (_, i) => sentences[i % sentences.length])
-    const lines = letterParts.map(item => trimSentence(item.spanish).replace(/,$/, ''))
+    const lines = letterParts.map(item => trimSentence(item.target).replace(/,$/, ''))
     const continuations = lines.map(line => line.replace(/^(Me|El|La|Los|Las|Hola|Buenos|Buenas|Durante|En|Ayer|Hoy|Mañana|Prefiero|Normalmente|Visité|Fui|Comí)\b/u,
       word => word.toLowerCase()))
-    const letter = 'Querido amigo:\n\nAcabo de leer tu email. Espero que todo vaya bien. '
+    const spanishLetter = 'Querido amigo:\n\nAcabo de leer tu email. Espero que todo vaya bien. '
       + punctuate(lines[0]) + ' También ' + punctuate(continuations[1]) + ' ¡Qué guay! Y '
       + punctuate(continuations[2]) + ' Pero ' + punctuate(continuations[3]) + ' ¡Qué bueno!\n\nUn beso,\nMartina'
+    const locale = baseLanguage(frame.lang)
+    const letter = locale === 'es' ? spanishLetter : ({ fr: 'Bonjour !\n\nMerci pour ton message.\n\n', de: 'Hallo!\n\nDanke für deine Nachricht.\n\n' }[locale] ?? '') +
+      lines.map(punctuate).join('\n\n') + ({ fr: '\n\nÀ bientôt,\nMartina', de: '\n\nLiebe Grüße\nMartina' }[locale] ?? '\n\nMartina')
     if (sections[3].tasks.some((_, i) => selected('reading', i))) slides.push({ id: 'reading', title: 'Reading text', subtitle: 'A letter from Martina', letter })
 
     const readingCards = [...new Map(letterParts.flatMap(item => item.chunks).map(card => [card.id, card])).values()]
@@ -188,7 +203,7 @@ export function buildDeck(frame, seed, choices = allChoices) {
     const other = (card, field) => shuffle(cards.filter(candidate => candidate.id !== card.id && slug(candidate[field].trim()) !== slug(card[field].trim())))
       .sort((a, b) => Number(b.col === card.col) - Number(a.col === card.col))
     pair('reading', 1, 'Find these chunks in Martina’s letter and write the Spanish.', focus.map(card => card.english),
-      focus.map(card => [card.english, card.spanish]))
+      focus.map(card => [card.english, card.target]))
 
     const statements = focus.map((card, i) => {
       const wrong = i % 2 ? other(card, 'english').find(candidate => !readable.has(slug(candidate.english.trim()))) : null
@@ -197,15 +212,15 @@ export function buildDeck(frame, seed, choices = allChoices) {
     pair('reading', 2, 'Did Martina use each of these phrases? Write true or false.', statements.map(([statement]) => statement), statements)
 
     const gaps = letterParts.map(item => item.chunks[gapIndex(item)])
-    const distractors = shuffle(cards.filter(card => gaps.every(gap => slug(gap.spanish.trim()) !== slug(card.spanish.trim()))))
-    const bank = shuffle(unique([...gaps, ...distractors.slice(0, 3)].map(card => card.spanish.trim())))
-    pair('reading', 3, 'Restore the missing chunks using the word bank.', letterParts.map(blank), gaps.map(card => card.spanish), { bank })
+    const distractors = shuffle(cards.filter(card => gaps.every(gap => slug(gap.target.trim()) !== slug(card.target.trim()))))
+    const bank = shuffle(unique([...gaps, ...distractors.slice(0, 3)].map(card => card.target.trim())))
+    pair('reading', 3, 'Restore the missing chunks using the word bank.', letterParts.map(blank), gaps.map(card => card.target), { bank })
 
     const options = focus.flatMap(card => {
-      const alternatives = unique(other(card, 'spanish').map(candidate => candidate.spanish.trim())).slice(0, 3)
-      const choices = shuffle([card.spanish.trim(), ...alternatives])
+      const alternatives = unique(other(card, 'target').map(candidate => candidate.target.trim())).slice(0, 3)
+      const choices = shuffle([card.target.trim(), ...alternatives])
       const labels = choices.map((value, i) => 'ABCD'[i] + '. ' + value)
-      return choices.length > 1 ? [[[card.english, labels.join('   ·   ')], [card.english, labels[choices.indexOf(card.spanish.trim())]]]] : []
+      return choices.length > 1 ? [[[card.english, labels.join('   ·   ')], [card.english, labels[choices.indexOf(card.target.trim())]]]] : []
     })
     pair('reading', 4, 'Choose the Spanish chunk that matches the English.', options.map(([prompt]) => prompt), options.map(([, answer]) => answer))
 
@@ -227,10 +242,19 @@ export function buildDeck(frame, seed, choices = allChoices) {
   }
 
   pair('writing', 0, 'Put the Spanish chunks in the order used in the sentence builder.',
-    sentences.map(item => permute(item.chunks.map(card => card.spanish), '  /  ')), sentences.map(item => item.spanish))
+    sentences.map(item => permute(item.chunks.map(card => card.target), '  /  ')), sentences.map(item => item.target))
   pair('writing', 1, 'Use the English to complete each Spanish sentence.',
-    sentences.map(item => [item.english, blank(item)]), sentences.map(item => item.spanish))
+    sentences.map(item => [item.english, blank(item)]), sentences.map(item => item.target))
   pair('writing', 2, 'Translate each sentence into Spanish.',
-    sentences.map(item => [item.english, '________________________________']), sentences.map(item => item.spanish))
+    sentences.map(item => [item.english, '________________________________']), sentences.map(item => item.target))
+  if (options.images) {
+    slides.push(...pictureSlides(frame, seed, include, options.labelMode ?? 'both'))
+    const used = new Map()
+    for (const slide of slides) {
+      const cards = [...(slide.page?.bands.flatMap(band => band.cells.flat()) ?? []), ...(slide.pictures?.flatMap(row => row.cards) ?? [])]
+      for (const card of cards) if (card.image) used.set(card.id, card)
+    }
+    if (used.size) slides.push({ id: 'credits', title: 'Credits', credits: [...used.values()] })
+  }
   return { slides, sentences }
 }
