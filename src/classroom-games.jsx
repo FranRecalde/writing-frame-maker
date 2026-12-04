@@ -154,7 +154,7 @@ export function ClassroomGame({ game, frame, name, audio }) {
   }
   const props = { phrases: [...pairs.values()], lang: frame.lang, name, audio }
   if (game === 'bobup') return <Bobup {...props} />
-  if (game === 'battle') return <WordBattle {...props} />
+  if (game === 'battle') return <WordBattle {...props} frame={frame} />
   if (game === 'treasure') return <FindTreasure {...props} />
   return <BoardGame {...props} game={game} title={classroomGames.find(([id]) => id === game)[1]} />
 }

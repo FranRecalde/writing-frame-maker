@@ -1,5 +1,5 @@
 import { lessons } from './vocabulary.js'
-import { baseLanguage, heading, languageName, roleIds, validLanguage } from './languages.js'
+import { baseLanguage, englishColumnTitle, heading, languageName, roleIds, validLanguage } from './languages.js'
 import { arasaacResult, reducePhrase } from './images.js'
 
 export const masks = [
@@ -19,7 +19,7 @@ export function loadSample(index, lang = 'es', langName) {
   const ordered = code === 'de' && index === 0 ? [groups[0], groups[2], groups[1], ...groups.slice(3)] : groups
   return {
     name, lang, langName, rows: 1,
-    columns: ordered.map(({ title, role }) => ({ title: title?.[languageIndex] ?? heading(role, lang), role })),
+    columns: ordered.map(({ title, role }) => ({ title: title ?? heading(role), role })),
     cards: ordered.flatMap(({ pairs }, col) => pairs.map(pair => makeCard(pair[languageIndex + 1], pair[0], col))),
   }
 }
@@ -33,7 +33,10 @@ export function migrateFrame({ tense, pattern, ...frame }) {
   const lang = validLanguage(frame.lang) ? frame.lang : 'es'
   return {
     ...frame, lang,
-    columns: frame.columns.map(({ kind, ...col }) => ({ ...col, role: roleIds.includes(col.role) ? col.role : pastRoles[kind] ?? 'custom' })),
+    columns: frame.columns.map(({ kind, ...col }) => {
+      const role = roleIds.includes(col.role) ? col.role : pastRoles[kind] ?? 'custom'
+      return { ...col, title: englishColumnTitle(col.title, role, lang), role }
+    }),
     cards: frame.cards.map(({ spanish, ...card }) => ({
       ...card, target: card.target ?? spanish ?? '', english: card.english ?? '',
       searchKeyword: spanish !== undefined ? reducePhrase(card.english) : card.searchKeyword ?? reducePhrase(card.english),
@@ -43,9 +46,18 @@ export function migrateFrame({ tense, pattern, ...frame }) {
   }
 }
 
+function spanishLanguageSignal(text) {
+  const words = (text.toLowerCase().match(/\p{L}+/gu) ?? [])
+  const spanish = /^(?:yo|tú|él|ella|nosotros|mi|mis|el|la|los|las|una|unas|un|unos|y|que|porque|es|son|tiene|lleva|hace|gusta|pienso|diría|sería|soy|hay|para|por|del|quien)$/
+  const english = /^(?:i|my|our|your|he|she|they|we|it|the|as|is|are|am|has|think|say|that|would|who|where|because|and|with|than|have|some|wears|favourite|favorite|english|spanish|someone|less|more|from|this|can|could|should|there)$/
+  const lexical = words.reduce((score, word) => score + Number(spanish.test(word)) - Number(english.test(word)), 0)
+  return lexical + (/[áéíóúñü¿¡]|\p{L}\/a(?:s)?\b/iu.test(text) ? 3 : 0)
+}
+
 export function parseVocabulary(input, lang = 'es', name, { partial = false } = {}) {
   const label = languageName(lang, name)
   const pairs = []
+  const doubleEquals = new Map()
   let pending = []
   const unquote = text => text.trim().replace(/^"|"$/g, '').replace(/""/g, '"')
   const flush = () => {
@@ -56,22 +68,30 @@ export function parseVocabulary(input, lang = 'es', name, { partial = false } = 
   for (const raw of input.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line) continue
-    const match = /\t+|\s*=\s*|\s*\|\s*/.exec(line) ?? /\s+[–—-]\s+/.exec(line) ??
+    const double = /^(?:es|fr|de)$/.test(baseLanguage(lang)) ? /\s*==\s*/.exec(line) : null
+    const match = double ?? /\t+|\s*=\s*|\s*\|\s*/.exec(line) ?? /\s+[–—-]\s+/.exec(line) ??
       /,(?=(?:[^"]*"[^"]*")*[^"]*$)/.exec(line)
     if (!match) {
       pending.push(unquote(line))
       continue
     }
     flush()
-    const sides = [unquote(line.slice(0, match.index)), unquote(line.slice(match.index + match[0].length))]
+    const right = line.slice(match.index + match[0].length)
+    const sides = [unquote(line.slice(0, match.index)), unquote(double ? right.replace(/\\$/, '') : right)]
     if (sides.some(side => !side)) {
       if (partial) continue
       throw new Error('Each vocabulary pair needs ' + label + ' and English text.')
     }
+    if (double && baseLanguage(lang) === 'es') doubleEquals.set(sides, spanishLanguageSignal(sides[0]) - spanishLanguageSignal(sides[1]))
     pairs.push(sides)
   }
   flush()
   if (!partial && !pairs.length) throw new Error('Paste at least one ' + label + ' and English pair.')
+  // Use the list to orient ambiguous pairs, such as names or isolated adjectives.
+  const direction = [...doubleEquals.values()].reduce((sum, score) => sum + Math.sign(score), 0)
+  for (const [pair, score] of doubleEquals) {
+    if ((Math.abs(score) >= 3 || !direction ? score : direction) < 0) pair.reverse()
+  }
   return pairs
 }
 
@@ -135,7 +155,7 @@ export function organiseLocally(pairs, lang = 'es', langName) {
     ...(german ? ['prep-phrase', 'infinitive'] : ['infinitive', 'prep-phrase']),
     'noun-phrase', 'adjective', 'custom', 'reason-clause', 'connective'].filter(role => assigned.includes(role))
   return { name: 'My sentence builder', lang, langName, rows: 1,
-    columns: order.map(role => ({ title: heading(role, lang), role })),
+    columns: order.map(role => ({ title: heading(role), role })),
     cards: pairs.map(([target, english], i) => makeCard(target, english, order.indexOf(assigned[i]))),
   }
 }

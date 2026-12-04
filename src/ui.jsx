@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Check, ChevronDown, Download, ImageOff, ImagePlus, Maximize, Minimize, ScanLine, Search, Shuffle, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, Download, ImageOff, ImagePlus, Maximize, Minimize, RotateCcw, ScanLine, Search, Shuffle, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { allChoices, buildDeck, generateSentences, lessonSections, sentence } from './activities.js'
 import { colors, gridTracks, masks, maskText, matchingVoices, parseVocabulary, speak } from './model.js'
 import { arasaacCredit, imageSearch, providers, usedProviders } from './images.js'
@@ -295,11 +295,67 @@ function soundSettings() {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem('writing-frame-sound')) } } catch { return defaults }
 }
 
+function fitPresentation(stage, grid, columnCount) {
+  const cells = Array.from(grid.querySelectorAll('.present-cell'))
+  const headings = Array.from(grid.querySelectorAll('.present-column'))
+  const columns = headings.map((heading, col) => ({
+    heading, cells: cells.filter((_, index) => index % columnCount === col), lanes: 1, width: 1,
+  }))
+  const height = () => grid.offsetHeight
+  const { paddingTop, paddingBottom } = getComputedStyle(stage)
+  const available = stage.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)
+  const fontSize = parseFloat(getComputedStyle(grid.querySelector('h2')).fontSize)
+  const apply = () => {
+    grid.style.gridTemplateColumns = columns.map(column => `minmax(0, ${column.width}fr)`).join(' ')
+    columns.forEach((column, col) => grid.style.setProperty(`--fit-lanes-${col}`, column.lanes))
+  }
+  const contentHeight = () => cells.reduce((total, cell) => {
+    if (!cell.firstElementChild) return total
+    return total + cell.lastElementChild.getBoundingClientRect().bottom - cell.firstElementChild.getBoundingClientRect().top
+  }, headings.reduce((total, heading) => total + heading.scrollHeight, 0))
+
+  apply()
+  let bestHeight = height()
+  while (bestHeight > available) {
+    let next
+    let nextHeight = bestHeight
+    let nextContentHeight = contentHeight()
+
+    for (const column of columns) {
+      const { lanes, width } = column
+      // Widen long chunks independently of splitting a stack of short chunks.
+      const trials = [{ width: width + 0.5, lanes }]
+      if (column.cells.some(cell => cell.children.length > lanes)) trials.push({ width: width + 1, lanes: lanes + 1 })
+      for (const trial of trials) {
+        Object.assign(column, trial)
+        apply()
+        if (trial.lanes > lanes && column.heading.clientWidth / trial.lanes < fontSize * 4.5) continue
+        const trialHeight = height()
+        if (trialHeight > nextHeight) continue
+        const trialContentHeight = contentHeight()
+        if (trialHeight === nextHeight && trialContentHeight >= nextContentHeight) continue
+        next = { column, trial }
+        nextHeight = trialHeight
+        nextContentHeight = trialContentHeight
+      }
+      Object.assign(column, { lanes, width })
+    }
+    if (!next) break
+    Object.assign(next.column, next.trial)
+    bestHeight = nextHeight
+    apply()
+  }
+  apply()
+  return bestHeight <= available
+}
+
 export function Presentation({ frame, onClose }) {
   const [targetMask, setTargetMask] = useState('full')
   const [englishMask, setEnglishMask] = useState('full')
   const [images, setImages] = useState(true)
   const [zoom, setZoom] = useState(1)
+  const [fitAll, setFitAll] = useState(false)
+  const [fitOverflow, setFitOverflow] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [audioError, setAudioError] = useState('')
   const [sound, setSound] = useState(soundSettings)
@@ -316,6 +372,8 @@ export function Presentation({ frame, onClose }) {
   const [playing, setPlaying] = useState(false)
   const [paused, setPaused] = useState(false)
   const wrap = useRef(null)
+  const stageRef = useRef(null)
+  const gridRef = useRef(null)
   const playback = useRef(null)
   const name = languageName(frame.lang, frame.langName)
   const synth = window.speechSynthesis
@@ -323,6 +381,20 @@ export function Presentation({ frame, onClose }) {
   const game = mode === 'listen' || mode === 'dictation'
   const hasImages = frame.cards.some(card => card.image)
   const revealIds = new Set(revealed ? exercise?.chunks.map(card => card.id) : [])
+  useLayoutEffect(() => {
+    if (!fitAll || classroomGame || !frame.columns.length) return
+    const stage = stageRef.current
+    const grid = gridRef.current
+    const fit = () => setFitOverflow(!fitPresentation(stage, grid, frame.columns.length))
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(stage)
+    return () => {
+      observer.disconnect()
+      grid.style.removeProperty('grid-template-columns')
+      frame.columns.forEach((_, col) => grid.style.removeProperty(`--fit-lanes-${col}`))
+    }
+  }, [fitAll, classroomGame, frame, zoom, targetMask, englishMask, images, hiddenColumns, revealed, exercise])
   useEffect(() => {
     const change = () => setFullscreen(document.fullscreenElement === wrap.current)
     const voiceChange = () => setVoices(matchingVoices(frame.lang))
@@ -493,9 +565,11 @@ export function Presentation({ frame, onClose }) {
         }}><ImagePlus size={16} />{images ? 'Hide images' : 'Show images'}</button>
         <div className="zoom-tools">
           <IconButton label="Zoom out" onClick={() => setZoom(n => Math.max(0.4, n - 0.2))}><ZoomOut size={17} /></IconButton>
-          <IconButton label="Auto fit" onClick={() => setZoom(1)}><ScanLine size={17} /></IconButton>
+          <IconButton label="Reset zoom" onClick={() => setZoom(1)}><RotateCcw size={17} /></IconButton>
           <IconButton label="Zoom in" onClick={() => setZoom(n => Math.min(3, n + 0.2))}><ZoomIn size={17} /></IconButton>
         </div>
+        <button type="button" className={'btn ' + (fitAll ? 'primary' : 'secondary')} aria-pressed={fitAll}
+          onClick={() => { stageRef.current.scrollTop = 0; setFitAll(!fitAll) }}><ScanLine size={16} />Fit all tracks</button>
         </>}
         {document.fullscreenEnabled && <IconButton label={fullscreen ? 'Exit full screen' : 'Enter full screen'} onClick={() => {
           const request = fullscreen ? document.exitFullscreen() : wrap.current.requestFullscreen()
@@ -538,10 +612,11 @@ export function Presentation({ frame, onClose }) {
       <button type="button" className="btn secondary" onClick={randomSentence}>Random sentence</button>
       {playing && <button type="button" className="btn secondary" onClick={space}>{paused ? 'Resume' : 'Pause'}</button>}
     </div>
-    <div className="present-stage">
-      <div className="present-grid" style={{ '--present-columns': frame.columns.length, '--present-zoom': zoom }}>
+    <div ref={stageRef} className={'present-stage' + (fitAll ? ' fit-tracks' : '')}>
+      {fitAll && fitOverflow && <p className="present-fit-note" role="status">Scroll to see more at this text size.</p>}
+      <div ref={gridRef} className="present-grid" style={{ '--present-columns': frame.columns.length, '--present-zoom': zoom }}>
             {frame.columns.map((col, index) => <div key={index} className={'present-column ' + colors[index % colors.length]}>
-              <h2 lang={frame.lang}>{col.title || 'Untitled column'}</h2>
+              <h2 lang="en">{col.title || 'Untitled column'}</h2>
               <small>{roles[col.role][0]}</small>
               {baseLanguage(frame.lang) === 'de' && col.role === 'reason-clause' && <small>{germanReason}</small>}
               <button type="button" className="btn secondary" aria-label={'Read column ' + (index + 1)} disabled={!sound.enabled}
@@ -553,7 +628,8 @@ export function Presentation({ frame, onClose }) {
             </div>)}
             {gridTracks(frame).map((track, row) => <div className="present-track" key={row}>
               {frame.rows > 1 && <div className="present-track-label">Track {row + 1}</div>}
-              {track.map((cell, col) => <div className={'present-cell ' + colors[col % colors.length]} key={col}>
+              {track.map((cell, col) => <div className={'present-cell ' + colors[col % colors.length]} key={col}
+                style={fitAll ? { '--cell-lanes': `var(--fit-lanes-${col}, 1)` } : undefined}>
                 {cell.map(card => {
                   const answer = revealIds.has(card.id)
                   const hidden = hiddenColumns.includes(col) && !answer

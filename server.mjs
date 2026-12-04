@@ -102,6 +102,6 @@ export const server = createServer(async (req, res) => {
   }
 })
 server.listen(port, host, () => {
-  console.log('Writing Frame Maker is running at http://' + host + ':' + server.address().port)
+  console.log('Framer is running at http://' + host + ':' + server.address().port)
   console.log('Providers configured ' + JSON.stringify(status))
 })
