@@ -1,3 +1,5 @@
+import { withFullFrame } from './full-frame.js'
+import { frenchFullSlots, frenchStructureRows } from './french-structures.js'
 import { infer, makeCard, slug } from './model.js'
 import { frenchModal, frenchParticipleVariants, frenchVerbTracks, isFrenchVerbFragment, optionalFrenchFuture } from './french-verb-tracks.js'
 
@@ -91,7 +93,7 @@ const adjectiveGloss = /^(?:good|bad|fine|fun|funny|boring|interesting|exciting|
 const invariant = /^(?:aimable|sympathique|drole|calme|timide|sociable|moderne|mixte|facile|difficile|utile|pratique|necessaire|responsable|bizarre|chouette|formidable|memorable|magnifique|triste|severe|dynamique|inoubliable)$/
 const masculine = /^(?:beau|bon|nul|gentil|sportif|heureux|paresseux|genereux|beaucoup|bien|grand|petit|vieux|nouveau|cher|ennuyeux|fou|rigolo|marrant|sain|long|court|blanc|doux|roux|frais|favori|grec|public|actif|faux|dangereux|delicieux|serieux|curieux|jaloux|talentueux|nerveux|ennuyant|inquiet|content|intelligent|interessant|passionnant|amusant|effrayant|captivant|fascinant|relaxant|doue|poli|impatient|fatigant|epuisant|creatif|important|essentiel|urgent|primordial|recommande|suggere|different|reussi|fini|joli|inoubliable|accueillant)$/
 const feminine = /^(?:belle|bonne|nulle|gentille|sportive|heureuse|paresseuse|genereuse|grande|petite|vieille|nouvelle|chere|ennuyeuse|folle|rigolote|marrante|saine|longue|courte|blanche|douce|rousse|fraiche|favorite|grecque|publique|active|fausse|dangereuse|delicieuse|serieuse|curieuse|jalouse|talentueuse|nerveuse|inquiete|contente|intelligente|interessante|passionnante|amusante|effrayante|captivante|fascinante|relaxante|douee|polie|impatiente|fatigante|epuisante|creative|importante|essentielle|urgente|primordiale|recommandee|suggeree|differente|reussie|finie|jolie|accueillante)$/
-const agreementForms = text => {
+export const agreementForms = text => {
   if (/^(?:bien|super|sympa)$/.test(text)) return ['m', 'f', 'mp', 'fp']
   const colour = colours.find(([pattern]) => pattern.test(text))
   if (colour) return colour[1]
@@ -117,7 +119,7 @@ function tense(fr, en) {
   return 'present'
 }
 
-function nounGroup(fr, en) {
+export function nounGroup(fr, en) {
   if (/^(?:les|des|mes) (?:baskets|chaussures|chaussettes|jupes|chemises|vestes|cravates|robes|portes|fenetres)\b/.test(fr)) return 'fp'
   if (/^(?:elles$|(?:les|des|mes|tes|ses|nos|vos|leurs) (?:soeurs|tantes|filles|femmes|cousines|amies|actrices)\b)/.test(fr)) return 'fp'
   if (/^(?:les |des |mes |tes |ses |nos |vos |leurs |ils$)/.test(fr)) return 'mp'
@@ -786,7 +788,12 @@ export function suggestFrenchFrames(pairs, lang = 'fr', langName) {
   const quick = advanced.find(row => row.label === 'Present music with an opinion') ??
     roleRows.find(row => row.cells.length >= 3 && row.cells.length <= 5) ??
     advanced.find(row => row.cells.length >= 3 && row.cells.length <= 5) ?? roleRows[0] ?? advanced[0]
-  if (!quick) return [proposal('manual', [], entries, lang, langName)]
+  // The general patterns earn a place only when they use more of the list than the layouts below.
+  const finish = found => {
+    const all = withFullFrame(found, frenchStructureRows(entries), entries.map(entry => ({ ...entry, target: entry.originalTarget })), frenchFullSlots, lang, langName)
+    return all.length ? all : [proposal('manual', [], entries, lang, langName)]
+  }
+  if (!quick) return finish([])
   const layouts = [proposal('quick', [quick], entries, lang, langName)]
   const choosePaths = rows => {
     const placed = new Set()
@@ -815,5 +822,5 @@ export function suggestFrenchFrames(pairs, lang = 'fr', langName) {
     const comparisons = stretch[0].cells.some(part => part.slot === 'than')
     layouts.push(proposal('stretch', comparisons ? strongest.slice(0, 8) : choosePaths(strongest), entries, lang, langName))
   }
-  return layouts
+  return finish(layouts)
 }

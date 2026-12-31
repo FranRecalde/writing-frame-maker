@@ -1,6 +1,8 @@
 import { infer, makeCard, slug } from './model.js'
 import { celebrityRows } from './spanish-celebrity.js'
 import { spanishFrameSlots as slots } from './languages.js'
+import { coveringRows, fullProposal } from './full-frame.js'
+import { isComplete, kindOf, structureRows } from './spanish-structures.js'
 
 
 const textKey = value => slug(value).trim().replace(/[.!?…]+$/, '').replace(/[’‘]/g, "'")
@@ -12,7 +14,7 @@ const subject = /^(?:i|you|he|she|it|we|they)(?: |\x27)/
 const basicVerb = /^(?:yo |tu |el |ella |nosotros |ellos )?(?:no )?(?:voy|vas|va|vamos|van|vivo|vives|vive|vivimos|juego|juegas|juega|jugamos|leo|lees|lee|leemos|estudio|estudiamos|hago|hacemos|practico|bailo|nado|soy|es|son|estoy|esta|estan|tengo|tiene|hay|hace|fui|fuimos|fue|viaje|viajamos|iba|ibamos|era|eran|hacia|habia|vi|vimos|comi|comimos|bebi|bebimos|hice|hicimos|compre|visite|visito|cenamos|pase|pasamos|llevo|lleva|llevan|vive|vivia|estudiare|trabajare|viajare)(?: |$)/
 const timeOpener = /^(?:hoy|ayer|anoche|manana|antes|despues|primero|luego|normalmente|siempre|nunca|casi siempre|jamas|a veces|a menudo|de vez en cuando|todos los dias|cada|durante|cuando|en el futuro|en el pasado|en mi tiempo libre|por la manana|por la tarde|por la noche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|fin de semana|ano|mes|verano)|los (?:lunes|martes|miercoles|jueves|viernes|sabados|domingos|fines de semana)|la semana|recientemente)(?: |$)/
 const timeHasAction = /^(?:hoy|ayer|anoche|manana|antes|despues|primero|luego|normalmente|siempre|nunca|casi siempre|jamas|a veces|a menudo|de vez en cuando|todos los dias|en el futuro|en el pasado|en mi tiempo libre|por la manana|por la tarde|por la noche|el ano pasado|el fin de semana pasado|el fin de semana que viene|la semana pasada|recientemente)\s+(.*)$/
-const adjectiveGloss = /^(?:(?:very|quite|really|a bit|too|rather|fairly|so) )?(?:fun|entertaining|interesting|easy|difficult|boring|good|bad|big|small|relaxing|happy|tired|new|old|modern|creative|beautiful|long|short|nice|quick|slow|kind|expensive|cheap|green|red|blue|useful|useless|exciting|popular|exhausting|healthy|dangerous|comfortable|historic|clean|dirty|quiet|calm|white|black|brown|grey|gray)$/
+const adjectiveGloss = /^(?:(?:very|quite|really|a bit|too|rather|fairly|so) )?(?:fun|important|sociable|dull|funny|active|healthy|incredible|awesome|great|cheerful|clever|shy|lazy|calm|entertaining|interesting|easy|difficult|boring|good|bad|big|small|relaxing|happy|tired|new|old|modern|creative|beautiful|long|short|nice|quick|slow|kind|expensive|cheap|green|red|blue|useful|useless|exciting|popular|exhausting|healthy|dangerous|comfortable|historic|clean|dirty|quiet|calm|white|black|brown|grey|gray)$/
 
 function tense(es, en) {
   if (/^(?:solia(?:mos|n)?|iba(?:mos|n)?|era(?:mos|n)?|habia|estaba(?:mos|n)?|hacia(?:mos|n)?|tenia(?:mos|n)?|(?:me |nos )?(?:gustaba|encantaba|interesaba)(?:n)?)(?: |$)/.test(es) ||
@@ -38,7 +40,7 @@ function classifyTime(es, en) {
   return 'habit'
 }
 
-function classify(target, english, index) {
+export function classify(target, english, index) {
   const es = textKey(target)
   const en = textKey(english)
   const type = tense(es, en)
@@ -355,6 +357,20 @@ export function suggestSpanishFrames(pairs, lang = 'es', langName) {
       if (row.extension === stretch.extension && !variants.has(variant(row))) variants.set(variant(row), row)
     }
     layouts.push(proposal('stretch', [...variants.values()].slice(0, 4), entries, lang, langName))
+  }
+  // The general patterns earn a place only when they use more of the list than the layouts above.
+  const general = structureRows(entries)
+  // Earlier rows can end on a phrase such as "tengo"; the full frame leaves those endings out.
+  const finished = [...rows.filter(row => row.priority > 0 && row.label !== 'Complete sentences'), ...extended].map(row => ({ ...row, cells: row.cells.map((part, i) =>
+    i < row.cells.length - 1 ? part.slot === 'time' ? { ...part, entries: part.entries.filter(entry => !/Verb$/.test(kindOf(entry).kind)) } : part : { ...part, entries: part.entries.filter(entry => isComplete({ ...entry, phraseKind: kindOf(entry).kind })) }) }))
+  const full = coveringRows([...general, ...finished].filter(row => (row.cells.length <= 5 || row.label === 'Comparing two things') && row.cells.every(part => part.entries.length)))
+  const best = Math.max(0, ...layouts.map(layout => layout.used))
+  if (full.length) {
+    const layout = fullProposal(full, entries, slots, lang, langName)
+    if (layout.used > best) {
+      if (!basic.length && general.length) layouts[0] = { ...fullProposal(full.slice(0, 1), entries, slots, lang, langName), id: 'quick' }
+      if (full.length > 1 || basic.length) layouts.push(layout)
+    }
   }
   return layouts.length ? layouts : [proposal('manual', [], entries, lang, langName)]
 }

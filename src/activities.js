@@ -83,6 +83,20 @@ export function phrase(chunks, field, omit = -1, lang) {
   }).filter(Boolean).reduce((text, value) => {
     if (!text) return value
     if (french) {
+      // de + le, de + les, à + le and à + les always contract.
+      const contracted = /(?:^|\s)(de|à)$/i.exec(text) && /^(les?) /.exec(value)
+      if (contracted) {
+        const [, article] = contracted
+        const joined = / ?de$/i.test(text) ? { le: 'du', les: 'des' } : { le: 'au', les: 'aux' }
+        return text.replace(/(?:de|à)$/i, word => /^\p{Lu}/u.test(word) ? capitalize(joined[article]) : joined[article]) + value.slice(article.length)
+      }
+      // Il n'y a pas de piscine: the article becomes de after a negative, except with être.
+      const negative = /(?:^|\s)(?:pas|plus|jamais)$/i.test(text) && !/(?:est|était|sont|étaient|suis) pas$/i.test(text) && /^(?:(?:une?|des|du|de la)(?:\s+|$)|de l['’])/i.exec(value)
+      if (negative) {
+        const noun = value.slice(negative[0].length)
+        if (!noun) return text + ' de'
+        return text + (/^[aeiouyàâéèêëîïôûœ]/i.test(noun) ? ' d’' : ' de ') + noun
+      }
       const head = /^(?:[aeiouyàâäéèêëîïôöùûüœæ])/i.test(value)
       if (/^ils?\b/i.test(value) && /\bsi$/i.test(text)) return text.slice(0, -1) + '’' + value
       if (head && /\b(?:que|de|puisque)$/.test(text)) return text.replace(/e$/, '’') + value
@@ -92,6 +106,8 @@ export function phrase(chunks, field, omit = -1, lang) {
       }
       if (/['’]$/.test(text)) return text + value
     }
+    // de + el and a + el always contract in Spanish.
+    if (field === 'target' && language === 'es' && /(?:^|\s)(?:de|a)$/i.test(text) && /^el /.test(value)) return text + value.slice(1)
     return text + ' ' + value
   }, '').replace(/\s+([,.!?;:])/g, '$1')
 }

@@ -1,3 +1,5 @@
+import { withFullFrame } from './full-frame.js'
+import { germanFullSlots, germanStructureRows } from './german-structures.js'
 import { makeCard, slug } from './model.js'
 import { addGermanExtendedTracks } from './german-extended-tracks.js'
 
@@ -299,10 +301,16 @@ function germanProposals(rows, advanced, entries, lang, langName) {
   }
 
   const quick = rows.find(row => row.parts.length >= 3 && !row.question) ?? advanced[0] ?? rows[0]
-  if (!quick) return [proposal('manual', [])]
+  // The general patterns earn a place only when they use more of the list than the layouts below.
+  const finish = found => {
+    const numbered = entries.map((entry, id) => ({ ...entry, id }))
+    const all = withFullFrame(found, germanStructureRows(numbered), numbered, germanFullSlots, lang, langName)
+    return all.length ? all : [proposal('manual', [])]
+  }
+  if (!quick) return finish([])
   const layouts = [proposal('quick', [quick])]
   const paths = choose(quick === rows[0] ? rows : [quick, ...rows.filter(row => row !== quick)])
   if (paths.length > 1) layouts.push(proposal('paths', paths))
   if (advanced.length) layouts.push(proposal('stretch', choose(advanced)))
-  return layouts
+  return finish(layouts)
 }
