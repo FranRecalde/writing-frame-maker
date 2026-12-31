@@ -19,6 +19,18 @@ Put `PIXABAY_KEY` in a `.env` file next to `package.json`, then restart the serv
 
 The local organiser, built-in key words and exports work without keys. ARASAAC, Wikimedia Commons and Openverse use public internet endpoints. The server keeps credentials out of the browser. Pictograms by Sergio Palao · ARASAAC · Government of Aragón · CC BY-NC-SA.
 
+## Web version (Cloudflare)
+
+`worker.mjs` and `wrangler.jsonc` host Framer as its own Worker, like the other MFL Workshop tools. The local server and the Worker share the picture service in `image-api.mjs`. To test the Worker on your computer, run `npm run preview:web`. It reads `PIXABAY_KEY` from `.env`.
+
+To publish it for the first time:
+
+1. Cloudflare dashboard → Workers & Pages → Create → Import a repository → choose this repo. Build command: `npm run build`. Deploy command: `npx wrangler deploy`.
+2. Settings → Variables and Secrets → add `PIXABAY_KEY` as a **Secret**. Without it, Framer still finds pictures from the other sources.
+3. Settings → Domains & Routes → add the custom domain `framer.themflworkshop.co.uk`.
+
+The page loads the MFL Workshop cookie banner. Analytics only run for people who choose Accept, and page text is hidden in recordings.
+
 ## Verification
 
 Run `npm test` for the language, image search, export and server checks. Run `npm run build` to refresh `dist/`, then `npm start` to serve it.

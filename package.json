@@ -6,7 +6,8 @@
     "test": "node --test",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "start": "node --env-file-if-exists=.env server.mjs"
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "preview:web": "vite build && npx wrangler dev"
   },
   "type": "module",
   "dependencies": {

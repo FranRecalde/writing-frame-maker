@@ -1,0 +1,17 @@
+{
+  // Framer on Cloudflare Workers. Cloudflare runs `npm run build`, then serves ./dist.
+  // The Pixabay key is a secret in the Cloudflare dashboard. Never put it in this file.
+  "name": "writing-frame-maker",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  // Needed for branch preview builds (npx wrangler preview). Can stay empty.
+  "previews": {},
+  "assets": {
+    "directory": "./dist",
+    "run_worker_first": ["/api/*"]
+  },
+  // Picture requests allowed per address, per minute.
+  "ratelimits": [
+    { "name": "PICTURE_LIMIT", "namespace_id": "4173", "simple": { "limit": 300, "period": 60 } }
+  ]
+}
