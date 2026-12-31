@@ -20,7 +20,7 @@ porque es divertido = because it is fun
 aunque = although
 `
   const layouts = layoutsFor(input)
-  assert.deepEqual(layouts.map(item => item.id), ['quick', 'paths', 'stretch'])
+  assert.deepEqual(layouts.map(item => item.id), ['quick', 'paths', 'stretch', 'full'])
   const [quick, paths, stretch] = layouts.map(item => item.frame)
   assert.deepEqual(new Set(sentences(quick)), new Set(['Normalmente me gusta jugar al fútbol.', 'Normalmente me gusta leer.']))
   assert.deepEqual(new Set(sentences(paths)), new Set([
@@ -114,7 +114,7 @@ seeing that I am very traditional==visto que soy muy tradicional`
   const parsed = parseVocabulary(input)
   assert.deepEqual(parsed[0], ['Me gustaría casarme con', 'I would like to get married to'])
   const layouts = suggestSpanishFrames(parsed)
-  assert.deepEqual(layouts.map(item => item.id), ['quick', 'paths', 'stretch'])
+  assert.deepEqual(layouts.map(item => item.id), ['quick', 'paths', 'stretch', 'full'])
   assert.deepEqual(new Set(sentences(layouts[1].frame)), new Set([
     'Me gustaría casarme con alguien que me hace reír.',
     'Me gustaría casarme con alguien que sabe cocinar.',

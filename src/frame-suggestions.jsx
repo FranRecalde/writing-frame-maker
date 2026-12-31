@@ -9,6 +9,7 @@ const names = {
   quick: ['Quick Pick', 'A short, single-row frame.'],
   paths: ['Pick a Path', 'Separate rows for different sentence patterns.'],
   stretch: ['Stretch It', 'A longer frame with a reason, contrast or comparison.'],
+  full: ['Full Frame', 'Uses as many of your phrases as it can, with a row for each sentence pattern.'],
   manual: ['Start with the Word bank', 'Create a blank frame and place the phrases yourself.'],
 }
 
