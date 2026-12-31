@@ -77,25 +77,76 @@ export function expandWordBattle(state) {
   }
 }
 
-export function battleMoves(cells, team) {
-  const { columns } = wordBattle
-  const owned = cells.flatMap((owner, index) => owner === team ? [index] : [])
-  const edge = team === 1 ? 0 : columns - 1
-  return cells.flatMap((owner, index) => {
-    if (owner !== null) return []
-    const column = index % columns
-    const row = Math.floor(index / columns)
-    const adjacent = owned.some(tile => Math.abs(tile % columns - column) <= 1 &&
-      Math.abs(Math.floor(tile / columns) - row) <= 1)
-    return (owned.length ? adjacent : column === edge) ? [index] : []
-  })
+function battleHome(team) {
+  return team === 1 ? 0 : wordBattle.columns - 1
 }
 
-export function battleResult(cells, team, index) {
+function battleNeighbors(index) {
+  const { columns, rows } = wordBattle
+  const x = index % columns
+  const y = Math.floor(index / columns)
+  const neighbors = []
+  for (let row = Math.max(0, y - 1); row <= Math.min(rows - 1, y + 1); row++) {
+    for (let col = Math.max(0, x - 1); col <= Math.min(columns - 1, x + 1); col++) {
+      if (row !== y || col !== x) neighbors.push(row * columns + col)
+    }
+  }
+  return neighbors
+}
+
+function battleRoutes(cells, team) {
   const { columns } = wordBattle
-  if (index % columns === (team === 1 ? columns - 1 : 0)) return { winner: team }
-  if (!battleMoves(cells, 0).length && !battleMoves(cells, 1).length) return { winner: null }
-  return null
+  const home = battleHome(team)
+  const routes = new Map(cells.flatMap((owner, index) => owner === team && index % columns === home ? [[index, null]] : []))
+  for (const index of routes.keys()) {
+    for (const next of battleNeighbors(index)) {
+      if (cells[next] === team && !routes.has(next)) routes.set(next, index)
+    }
+  }
+  return routes
+}
+
+export function battleOptions(cells, team, challengeAvailable) {
+  const { columns } = wordBattle
+  const routes = battleRoutes(cells, team)
+  const frontier = new Set([...routes.keys()].flatMap(battleNeighbors))
+  const reachable = routes.size ? [...frontier] : cells.flatMap((_, index) => index % columns === battleHome(team) ? [index] : [])
+  return {
+    claims: reachable.filter(index => cells[index] === null).sort((a, b) => a - b),
+    challenges: challengeAvailable ? [...frontier].filter(index => cells[index] === 1 - team) : [],
+    connected: new Set(routes.keys()),
+  }
+}
+
+export function battleResult(cells, team, challenges) {
+  const { columns } = wordBattle
+  const routes = battleRoutes(cells, team)
+  const goal = battleHome(1 - team)
+  const finish = [...routes.keys()].find(index => index % columns === goal)
+  if (finish !== undefined) {
+    const line = []
+    for (let tile = finish; tile !== null; tile = routes.get(tile)) line.unshift(tile)
+    return { winner: team, line }
+  }
+  const options = teams.map((_, side) => battleOptions(cells, side, challenges[side]))
+  if (options.some(option => option.claims.length || option.challenges.length)) return null
+  const progress = options.map(({ connected }, side) => Math.max(-1,
+    ...[...connected].map(index => Math.abs(index % columns - battleHome(side)))))
+  return progress[0] === progress[1] ? { winner: null } :
+    { winner: progress[0] > progress[1] ? 0 : 1, byProgress: true }
+}
+
+export function settleBattleAnswer(state, correct) {
+  const { pending, turn } = state
+  if (!pending || state.result) return state
+  const owners = [...state.owners]
+  if (correct) owners[pending.index] = turn
+  const challenges = state.challenges.map((available, side) => side === turn && pending.challenge ? false : available)
+  return {
+    ...state, owners, challenges, turn: 1 - turn, pending: null,
+    previousChallenge: pending.challenge ? pending.phrase : state.previousChallenge,
+    result: battleResult(owners, turn, challenges),
+  }
 }
 
 const specialRewards = ['free', 'again', 'clue']

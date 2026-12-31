@@ -28,7 +28,7 @@ and I always have a good time|y siempre me lo paso bien|et je m’amuse toujours
     group('custom', `
 Hello,|Hola,|Bonjour,|Hallo,
 Good morning,|Buenos días,|Bonjour à tous,|Guten Morgen,
-Good afternoon,|Buenas tardes,|Bon après-midi,|Guten Tag,`, ['Saludos', 'Salutations', 'Begrüßung']),
+Good afternoon,|Buenas tardes,|Bon après-midi,|Guten Tag,`, 'Greetings'),
     group('subject-verb', `
 I am from England|soy de Inglaterra|je viens d’Angleterre|ich komme aus England
 I am from Spain|soy de España|je viens d’Espagne|ich komme aus Spanien

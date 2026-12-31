@@ -17,10 +17,10 @@ test('imports French and German pairs in each format and assigns grammar roles',
   const french = organiseLocally(parseVocabulary('Hier = yesterday\nJ’aime = I like\njouer = to play\navec ma sœur = with my sister\ncar il pleut = because it rains\nmais je joue = but I play', 'fr'), 'fr')
   assert.equal(french.lang, 'fr')
   assert.deepEqual(french.columns.map(col => col.role), ['time-phrase', 'opinion-verb', 'infinitive', 'prep-phrase', 'reason-clause', 'connective'])
-  assert.equal(french.columns[0].title, 'Expression de temps')
+  assert.equal(french.columns[0].title, 'Time')
   const german = organiseLocally(parseVocabulary('Heute\tToday\nIch möchte – I would like\nFußball spielen,to play football\nmit meiner Schwester\nwith my sister\ndenn es macht Spaß = because it is fun\nund ich übe oft = and I practise often', 'de'), 'de')
   assert.deepEqual(german.columns.map(col => col.role), ['time-phrase', 'opinion-verb', 'prep-phrase', 'infinitive', 'reason-clause', 'connective'])
-  assert.equal(german.columns[0].title, 'Zeitangabe')
+  assert.equal(german.columns[0].title, 'Time')
 })
 
 test('migrates old saved target text, role, keyword and image metadata', () => {
@@ -252,11 +252,11 @@ test('saves a chosen Pixabay picture on the card and keeps cycling from its orig
   assert.equal(await keepImage(arasaac, () => { throw new Error('ARASAAC links do not expire.') }), arasaac)
 })
 
-test('puts bare nouns in a noun column with a heading in the taught language', () => {
+test('puts bare nouns in a noun column with an English heading', () => {
   const list = ['Ich spiele gern = I like playing', 'Fußball = football', 'Tennis = tennis', 'weil es Spaß macht = because it is fun']
   const frame = organiseLocally(parseVocabulary(list.join('\n'), 'de'), 'de')
   const nouns = frame.columns.findIndex(column => column.role === 'noun-phrase')
-  assert.equal(frame.columns[nouns].title, 'Nomen')
+  assert.equal(frame.columns[nouns].title, 'Noun phrase')
   assert.deepEqual(frame.cards.filter(card => card.col === nouns).map(card => card.target), ['Fußball', 'Tennis'])
   assert.ok(frame.columns.every(column => column.title !== 'Custom'))
 })

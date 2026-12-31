@@ -1,4 +1,4 @@
-export const languages = { es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese' }
+export const languages = { es: 'Spanish', fr: 'French', de: 'German' }
 
 export function validLanguage(code) {
   if (typeof code !== 'string' || code.length > 50) return false
@@ -28,10 +28,64 @@ const additional = {
   pt: ['Expressão de tempo', 'Verbo de opinião', 'Sujeito + verbo', 'Infinitivo', 'Grupo nominal', 'Adjetivo', 'Com quem ou onde', 'porque…', 'Conector', 'Negação', 'Intensificador', 'Outras palavras'],
 }
 export const roleIds = Object.keys(roles)
-export function heading(role, lang) {
+export const spanishFrameSlots = {
+  condition: ['Condition', 'custom', 'Condición'],
+  time: ['Time', 'time-phrase', 'Cuándo'],
+  topic: ['Topic', 'noun-phrase', 'Tema'],
+  opinion: ['Opinion or intention', 'opinion-verb', 'Opinión o intención'],
+  profileLead: ['Celebrity introduction', 'subject-verb', 'Presentación de la celebridad'],
+  name: ['Name', 'noun-phrase', 'Nombre'],
+  comparisonReason: ['Reason for comparison', 'reason-clause', 'Motivo de la comparación'],
+  verb: ['Verb or action', 'subject-verb', 'Verbo o acción'],
+  activity: ['Infinitive activity', 'infinitive', 'Actividad en infinitivo'],
+  gerund: ['Action in progress', 'custom', 'Actividad en gerundio'],
+  object: ['Person, place or thing', 'noun-phrase', 'Persona, lugar o cosa'],
+  detail: ['Who or where', 'prep-phrase', 'Con quién o dónde'],
+  degree: ['Degree of comparison', 'intensifier', 'Grado de comparación'],
+  quality: ['Description', 'adjective', 'Descripción'],
+  joinDescription: ['Description link', 'connective', 'Enlace de descripción'],
+  extraDescription: ['Further description', 'custom', 'Otra descripción'],
+  link: ['Comparison link', 'connective', 'Enlace de comparación'],
+  second: ['Second thing compared', 'custom', 'Segundo elemento'],
+  reason: ['Reason', 'reason-clause', 'Motivo'],
+  auxiliary: ['Reason verb', 'subject-verb', 'Verbo del motivo'],
+  reasonQuality: ['Reason description', 'adjective', 'Descripción del motivo'],
+  contrast: ['Contrast', 'connective', 'Contraste'],
+  contrastClause: ['Contrasting clause', 'subject-verb', 'Frase de contraste'],
+  sentence: ['Complete sentences', 'custom', 'Frases completas'],
+  manual: ['New column', 'custom', 'Nueva columna'],
+}
+
+const columnHeadings = {
+  'time-phrase': 'Time',
+  'opinion-verb': 'Opinion',
+  'subject-verb': 'Subject and verb',
+  infinitive: 'Infinitive',
+  'noun-phrase': 'Noun phrase',
+  adjective: 'Adjective',
+  'prep-phrase': 'Who or where',
+  'reason-clause': 'Reason',
+  connective: 'Link',
+  negation: 'Negation',
+  intensifier: 'Intensifier',
+  custom: 'Other phrases',
+}
+
+export const heading = role => columnHeadings[role]
+
+function previousHeading(role, lang) {
   const code = baseLanguage(lang)
   return roles[role][['es', 'fr', 'de'].indexOf(code) + 1] ??
     additional[code]?.[roleIds.indexOf(role)] ?? roles[role][0]
+}
+
+const spanishTitleTranslations = new Map(Object.values(spanishFrameSlots).map(([title, , previous]) => [previous, title]))
+const previousGreetings = ['Saludos', 'Salutations', 'Begrüßung']
+
+export function englishColumnTitle(title, role, lang) {
+  if (previousGreetings.includes(title)) return 'Greetings'
+  return spanishTitleTranslations.get(title) ??
+    (title === previousHeading(role, lang) ? heading(role) : title)
 }
 
 export const germanReason = 'After weil, put the conjugated verb at the end of the clause.'

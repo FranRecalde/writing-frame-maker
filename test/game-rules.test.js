@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { battleMoves, battleResult, boardResult, boardRules, claimTreasure, dropSlot, expandWordBattle, nextPhrase, settleTreasureAnswer, tileLabel, tilePhrases, treasureRewards, treasureSeconds, treasureSizes } from '../src/game-rules.js'
+import { battleOptions, battleResult, boardResult, boardRules, claimTreasure, dropSlot, expandWordBattle, nextPhrase, settleBattleAnswer, settleTreasureAnswer, tileLabel, tilePhrases, treasureRewards, treasureSeconds, treasureSizes } from '../src/game-rules.js'
 
 test('classroom boards enforce gravity and recognise wins and draws', () => {
   const connect = boardRules.connect
@@ -34,18 +34,55 @@ test('Word Battle starts at opposite edges and only extends through open adjacen
   const cells = Array(35).fill(null)
   assert.equal(tileLabel(28, 7, 5, true), 'A1')
   assert.equal(tileLabel(6, 7, 5, true), 'E7')
-  assert.deepEqual(battleMoves(cells, 1), [0, 7, 14, 21, 28])
-  assert.deepEqual(battleMoves(cells, 0), [6, 13, 20, 27, 34])
+  assert.deepEqual(battleOptions(cells, 1, true).claims, [0, 7, 14, 21, 28])
+  assert.deepEqual(battleOptions(cells, 0, true).claims, [6, 13, 20, 27, 34])
   cells[28] = 1
   cells[29] = 0
-  assert.deepEqual(battleMoves(cells, 1), [21, 22])
+  assert.deepEqual(battleOptions(cells, 1, true).claims, [21, 22])
   for (const move of [22, 16, 10, 11, 19, 27]) {
-    assert.ok(battleMoves(cells, 1).includes(move))
+    assert.ok(battleOptions(cells, 1, true).claims.includes(move))
     cells[move] = 1
-    assert.equal(battleResult(cells, 1, move)?.winner ?? null, move === 27 ? 1 : null)
+    assert.equal(battleResult(cells, 1, [true, true])?.winner ?? null, move === 27 ? 1 : null)
   }
+  assert.deepEqual(battleResult(cells, 1, [true, true]).line, [28, 22, 16, 10, 11, 19, 27])
+})
+
+test('a Word Battle challenge can open a wall, uses just the acting team’s chance and ends the turn', () => {
+  const owners = Array(35).fill(null)
+  for (const index of [14, 15, 16, 17, 18, 19]) owners[index] = 1
+  for (const index of [6, 13, 20, 27, 34]) owners[index] = 0
+  assert.deepEqual(battleOptions(owners, 1, true).challenges.sort((a, b) => a - b), [13, 20, 27])
+  const pending = { index: 20, challenge: true, phrase: { target: 'Me gusta leer', english: 'I like reading' } }
+  const state = { owners, turn: 1, challenges: [true, true], pending, result: null }
+  const success = settleBattleAnswer(state, true)
+  assert.equal(success.owners[20], 1)
+  assert.deepEqual(success.result, { winner: 1, line: [14, 15, 16, 17, 18, 19, 20] })
+  assert.deepEqual(success.challenges, [true, false])
+  assert.equal(success.turn, 0)
+  assert.equal(success.pending, null)
+  const failure = settleBattleAnswer(state, false)
+  assert.equal(failure.owners[20], 0)
+  assert.deepEqual(failure.challenges, [true, false])
+  assert.deepEqual(battleOptions(failure.owners, 1, failure.challenges[1]).challenges, [])
+  assert.equal(failure.turn, 0)
+})
+
+test('Word Battle cut-off tiles cannot extend a route, and remaining challenges keep a match open', () => {
+  const owners = Array(35).fill(null)
+  for (const index of [14, 15, 17]) owners[index] = 1
+  owners[16] = 0
+  const blue = battleOptions(owners, 1, true)
+  assert.deepEqual(blue.connected, new Set([14, 15]))
+  assert.ok(!blue.claims.includes(18))
+  assert.ok(blue.challenges.includes(16))
   const blocked = Array.from({ length: 35 }, (_, i) => i % 7 <= 2 ? 1 : 0)
-  assert.deepEqual(battleResult(blocked, 1, 2), { winner: null })
+  assert.equal(battleResult(blocked, 1, [false, true]), null)
+  assert.deepEqual(battleResult(blocked, 1, [false, false]), { winner: 0, byProgress: true })
+  const equal = Array.from({ length: 35 }, (_, i) => {
+    const col = i % 7
+    return col < 3 || (col === 3 && i < 14) ? 1 : 0
+  })
+  assert.deepEqual(battleResult(equal, 0, [false, false]), { winner: null })
 })
 
 test('Treasure boards repeat phrases and always contain an odd coin total with all rewards represented', () => {

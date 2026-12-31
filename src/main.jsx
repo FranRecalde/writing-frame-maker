@@ -5,12 +5,17 @@ import { readyCards } from './activities.js'
 import { imageSearch, keepImage, reducePhrase, resizeImage } from './images.js'
 import { baseLanguage, germanReason, heading, languageName, languages, roleIds, roles, validLanguage } from './languages.js'
 import { pairKey } from './keywords.js'
-import { colors, gridTracks, loadSample, makeCard, migrateFrame, organiseLocally, parseVocabulary, sampleText } from './model.js'
+import { colors, gridTracks, loadSample, makeCard, migrateFrame, sampleText } from './model.js'
 import { lessons } from './vocabulary.js'
+import { buildAutomaticFrames, shapeAutomaticFrame } from './automatic-frames.js'
+import { LayoutPicker, SavePatternDialog, WordBank } from './frame-suggestions.jsx'
+import { canJoinCards, columnMerge, joinedText, joinFrameCards, mergeFrameColumns } from './frame-joining.js'
+import { sentencePattern } from './sentence-patterns.js'
 import { Credit, ExportDialog, IconButton, ImageDialog, Modal, Presentation, KeywordsDrawer } from './ui.jsx'
 import './styles.css'
 
 const storageKey = 'writing-frame-maker-v1'
+const patternStorageKey = 'writing-frame-patterns'
 
 function initialState() {
   try {
@@ -20,7 +25,7 @@ function initialState() {
     // Browser storage can be unavailable or contain an older payload.
   }
   const frame = loadSample(0)
-  return { frame, input: sampleText(frame), sample: 0 }
+  return { frame: shapeAutomaticFrame(frame), input: sampleText(frame), sample: 0 }
 }
 
 function Card({ card, lang, langName, update, remove, onDrag, onMove, onImage, onNext, onUpload }) {
@@ -71,10 +76,13 @@ function Card({ card, lang, langName, update, remove, onDrag, onMove, onImage, o
   </article>
 }
 
-function MoveDialog({ frame, card, onMove, onClose }) {
-  const [col, setCol] = useState(card.col)
-  const [row, setRow] = useState(card.row)
-  return <Modal title="Move card" subtitle={card.target} onClose={onClose}>
+function PlacementDialog({ frame, phrase, adding = false, onPlace, onJoin, onClose }) {
+  const [col, setCol] = useState(phrase.col ?? 0)
+  const [row, setRow] = useState(phrase.row ?? 0)
+  const [destination, setDestination] = useState('')
+  const partners = onJoin ? frame.cards.filter(card => card.col === col && card.row === row && canJoinCards(phrase, card)) : []
+  const joinTarget = partners.find(card => card.id === destination)
+  return <Modal title={adding ? 'Place phrase' : 'Move card'} subtitle={phrase.target} onClose={onClose}>
     <div className="move-fields">
       <label>Column<select aria-label="Column" value={col} onChange={e => setCol(Number(e.target.value))}>
         {frame.columns.map((column, i) => <option value={i} key={i}>{column.title || 'Column ' + (i + 1)}</option>)}
@@ -83,7 +91,30 @@ function MoveDialog({ frame, card, onMove, onClose }) {
         {Array.from({ length: frame.rows }, (_, i) => <option value={i} key={i}>Track {i + 1}</option>)}
       </select></label>
     </div>
-    <div className="modal-footer"><button type="button" className="btn primary" onClick={() => onMove(col, row)}><Move size={16} /> Move card</button></div>
+    {partners.length > 0 && <label className="join-partner">Join with a card in this cell
+      <select value={joinTarget?.id ?? ''} onChange={event => setDestination(event.target.value)}>
+        <option value="">Choose a card</option>
+        {partners.map(card => <option key={card.id} value={card.id}>{card.target} · {card.english}</option>)}
+      </select>
+    </label>}
+    <div className="modal-footer">
+      {joinTarget && <button type="button" className="btn secondary" onClick={() => onJoin(joinTarget)}>Review join</button>}
+      <button type="button" className="btn primary" onClick={() => onPlace(col, row)}>
+      {adding ? <><Plus size={16} /> Add to frame</> : <><Move size={16} /> Move card</>}</button></div>
+  </Modal>
+}
+
+function JoinCardsDialog({ frame, source, destination, onMove, onJoin, onClose }) {
+  const preview = joinedText(source, destination, frame.lang)
+  const plan = columnMerge(frame, source, destination)
+  return <Modal title="Move or join chunks" subtitle="Choose what to do with these cards." onClose={onClose}>
+    <div className="join-preview"><strong lang={frame.lang}>{preview.target}</strong><span>{preview.english}</span></div>
+    {plan && <p className="join-note">Merge columns combines the choices within each track into {plan.count} {plan.count === 1 ? 'card' : 'cards'} and saves one column.</p>}
+    <div className="modal-footer join-actions">
+      <button type="button" className="btn secondary" onClick={onMove}>Move only</button>
+      <button type="button" className={'btn ' + (plan ? 'secondary' : 'primary')} onClick={() => onJoin(false)}>Join these chunks</button>
+      {plan && <button type="button" className="btn primary" onClick={() => onJoin(true)}>Merge columns</button>}
+    </div>
   </Modal>
 }
 
@@ -97,17 +128,24 @@ function App() {
   const [bulkResult, setBulkResult] = useState('')
   const [custom, setCustom] = useState(!Object.hasOwn(languages, initial.frame.lang) || Boolean(initial.frame.langName))
   const [draftCode, setDraftCode] = useState(custom ? initial.frame.lang : '')
-  const [draftName, setDraftName] = useState(initial.frame.langName ?? '')
+  const [draftName, setDraftName] = useState(custom ? languageName(initial.frame.lang, initial.frame.langName) : '')
   const langName = languageName(frame.lang, frame.langName)
   const supportsSamples = ['es', 'fr', 'de'].includes(baseLanguage(frame.lang))
   const [own, setOwn] = useState(() => {
     try { return JSON.parse(localStorage.getItem('writing-frame-keywords')) ?? {} } catch { return {} }
+  })
+  const [patterns, setPatterns] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(patternStorageKey))
+      return Array.isArray(saved) ? saved : []
+    } catch { return [] }
   })
   const [importError, setImportError] = useState('')
   const [saveError, setSaveError] = useState(false)
   const [modal, setModal] = useState(null)
   const [dragging, setDragging] = useState(null)
   const [dropCell, setDropCell] = useState('')
+  const [bankOpen, setBankOpen] = useState(true)
   const [toast, setToast] = useState(null)
   const toastTimer = useRef(null)
   const workspace = useRef(null)
@@ -141,15 +179,13 @@ function App() {
   }
   function changeLanguage(lang, langName) {
     setSample(null)
-    setFrame(current => ({ ...current, lang, langName, columns: current.columns.map(column => ({
-      ...column, title: column.title === heading(column.role, current.lang) ? heading(column.role, lang) : column.title,
-    })) }))
+    setFrame(current => ({ ...current, lang, langName }))
     setImportError('')
   }
   function chooseSample(index) {
     const previous = { frame, input, sample }
     const next = loadSample(index, frame.lang, frame.langName)
-    setFrame(next)
+    setFrame(shapeAutomaticFrame(next))
     setInput(sampleText(next))
     setSample(index)
     setImportError('')
@@ -159,19 +195,46 @@ function App() {
       setSample(previous.sample)
     })
   }
+  function useLayout(layout) {
+    const previous = frame
+    const next = sample === null ? layout : { ...layout, name: lessons[sample].name }
+    setFrame(next)
+    setBankOpen(true)
+    closeModal()
+    notify('Sentence builder created. Review the columns before presenting.', () => setFrame(previous))
+    requestAnimationFrame(() => {
+      if (window.innerWidth < 880) workspace.current?.scrollIntoView({ block: 'start' })
+      title.current?.focus({ preventScroll: true })
+    })
+  }
   function build(event) {
     event.preventDefault()
     setImportError('')
-    const previous = frame
     try {
+      const { lang, langName } = frame
       if (custom && (!validLanguage(draftCode.trim()) || !draftName.trim())) throw new Error('Enter a language name and a valid BCP-47 code.')
-      const next = organiseLocally(parseVocabulary(input, frame.lang, frame.langName), frame.lang, frame.langName)
-      if (sample !== null) next.name = lessons[sample].name
-      setFrame(next)
-      notify('Sentence builder created. Review the columns before presenting.', () => setFrame(previous))
-      if (window.innerWidth < 880) workspace.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const result = buildAutomaticFrames(input, lang, langName, patterns)
+      if (result.layouts) setModal({ type: 'layouts', ...result })
+      else useLayout(result.frame)
     } catch (error) {
       setImportError(error.message)
+    }
+  }
+  function storePatterns(next) {
+    try { localStorage.setItem(patternStorageKey, JSON.stringify(next)) }
+    catch {
+      notify('Sentence patterns could not be saved on this device.')
+      return false
+    }
+    setPatterns(next)
+    return true
+  }
+  function savePattern(name, slots) {
+    const pattern = { id: crypto.randomUUID(), name, lang: frame.lang, slots }
+    const next = patterns.filter(item => item.lang !== pattern.lang || item.name.toLowerCase() !== name.toLowerCase())
+    if (storePatterns([...next, pattern])) {
+      closeModal()
+      notify('Pattern saved. It will appear when you build with matching vocabulary.')
     }
   }
   async function findPicture(card, cycle, quiet = false) {
@@ -203,7 +266,10 @@ function App() {
   }
   function addCard(col, row, target, english) {
     const card = makeCard(target, english, col, row)
-    setFrame(current => ({ ...current, cards: [...current.cards, card] }))
+    setFrame(current => ({
+      ...current, cards: [...current.cards, card],
+      ...(current.wordBank ? { wordBank: current.wordBank.filter(phrase => pairKey(phrase) !== pairKey(card)) } : {}),
+    }))
     if (target && english) void findPicture(card, false, true)
     else requestAnimationFrame(() => document.getElementById('card-' + card.id)?.querySelector('textarea')?.focus())
   }
@@ -243,8 +309,29 @@ function App() {
     setDragging(null)
     setDropCell('')
   }
+  function dropIntoCell(col, row) {
+    if (dragging?.phrase) addCard(col, row, dragging.phrase.target, dragging.phrase.english)
+    else if (dragging?.card) moveCard(dragging.card, col, row)
+    setDragging(null)
+    setDropCell('')
+  }
+
+  function reviewJoin(source, destination) {
+    setDragging(null)
+    setDropCell('')
+    setModal({ type: 'join', card: source.id, destination: destination.id })
+  }
+
+  function joinCards(source, destination, wholeColumns) {
+    const next = wholeColumns ? mergeFrameColumns(frame, source, destination) : joinFrameCards(frame, source, destination)
+    if (next === frame) return
+    setFrame(next)
+    closeModal()
+    notify(wholeColumns ? 'Columns merged.' : 'Chunks joined.', () => setFrame(frame))
+  }
 
   const tracks = gridTracks(frame)
+  const joinDestination = frame.cards.find(card => card.id === modal?.destination)
   const activeCard = frame.cards.find(card => card.id === modal?.card)
   const exportable = readyCards(frame).length > 0
   const step = modal?.type === 'present' ? 'present' : modal?.type === 'export' ? 'export' : 'edit'
@@ -252,7 +339,7 @@ function App() {
   return <>
     <div className="app" inert={modal?.type === 'present' || undefined}>
       <header className="topbar">
-        <a className="brand" href="./"><span className="brand-mark"><Layers3 size={22} strokeWidth={2.3} /></span><span>Writing Frame Maker<small>Language classroom tools</small></span></a>
+        <a className="brand" href="./"><span className="brand-mark"><Layers3 size={22} strokeWidth={2.3} /></span><span>Framer<small>Language classroom tools</small></span></a>
         <div className="top-actions">
           <button type="button" className="btn secondary" onClick={() => setModal({ type: 'present' })} disabled={!exportable}><Play size={17} /> Present</button>
           <button type="button" className="btn primary" onClick={() => setModal({ type: 'export' })} disabled={!exportable}><Download size={17} /> Export PowerPoint</button>
@@ -277,15 +364,16 @@ function App() {
             <div className="setup-heading"><span className="setup-icon"><PencilLine size={19} /></span><div><h2>Vocabulary</h2><p>{langName} and English pairs</p></div></div>
             <form onSubmit={build} className="setup-form">
               <label className="label" htmlFor="language">Language you teach</label>
-              <div className="select-wrap"><select id="language" value={custom ? 'other' : frame.lang} onChange={e => {
+              <div className="select-wrap"><select id="language" aria-describedby="language-hint" value={custom ? 'other' : frame.lang} onChange={e => {
                 const code = e.target.value
                 setCustom(code === 'other')
                 if (code !== 'other') changeLanguage(code)
                 else if (validLanguage(draftCode.trim()) && draftName.trim()) changeLanguage(draftCode.trim(), draftName.trim())
               }}>
                 {Object.entries(languages).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-                <option value="other">Other…</option>
+                <option value="other">Other</option>
               </select><ChevronDown size={15} /></div>
+              <p id="language-hint" className="field-hint">Framer is designed for Spanish, French and German. You can try other languages, though you may need to adjust your sentence builders manually.</p>
               {custom && <div className="custom-language">
                 <label>Language name<input value={draftName} required maxLength={80} onChange={e => {
                   setDraftName(e.target.value)
@@ -300,7 +388,10 @@ function App() {
               <textarea id="vocabulary" value={input} rows={8} maxLength={26000}
                 placeholder={langName + ' phrase = English translation'}
                 onChange={e => { setInput(e.target.value); setSample(null); setImportError('') }} />
-              <p className="field-hint">Separate pairs with =, a comma, a tab, a spaced dash, or alternating lines.</p>
+              <p className="field-hint">{baseLanguage(frame.lang) === 'es'
+                ? 'Use Spanish = English, or use == to paste either order. Commas, tabs, spaced dashes and alternating lines also work for Spanish-first pairs.'
+                : ['fr', 'de'].includes(baseLanguage(frame.lang)) ? 'Use ' + langName + ' = English or ' + langName + ' == English. Commas, tabs, spaced dashes and alternating lines also work.'
+                : 'Separate pairs with =, a comma, a tab, a spaced dash, or alternating lines.'}</p>
               <button type="submit" className="btn primary build-button" disabled={!input.trim()}><Sparkles size={17} /> Build sentence frame</button>
               {importError && <p className="error" role="alert">{importError}</p>}
             </form>
@@ -324,6 +415,7 @@ function App() {
                 </div>
               </div>
               <div className="workspace-actions">
+                <button type="button" className="btn secondary" onClick={() => setModal({ type: 'patterns' })}><BookOpen size={16} /> Save pattern</button>
                 <button type="button" className="btn secondary" disabled={finding || !frame.cards.some(card => !card.image && card.searchKeyword)} onClick={findAll}><ImagePlus size={16} />{finding ? 'Finding pictures…' : 'Find pictures for all cards'}</button>
                 <button type="button" className="btn secondary" onClick={() => setFrame(current => ({ ...current, rows: current.rows + 1 }))}><Rows3 size={16} /> Add row</button>
                 <button type="button" className="btn soft" onClick={() => {
@@ -340,18 +432,21 @@ function App() {
             </div>
             {frame.rows > 1 && <div className="notice"><AlertTriangle size={17} /><span><strong>Rows are locked sentence tracks.</strong> Sentence generation combines cards from the same row only.</span></div>}
             {frame.columns.length > 5 && <div className="notice"><AlertTriangle size={17} /><span>More than five columns can be harder to read on a classroom screen.</span></div>}
+            {frame.wordBank?.length > 0 && modal?.type !== 'present' && <WordBank phrases={frame.wordBank} lang={frame.lang}
+              open={bankOpen} onToggle={() => setBankOpen(open => !open)} onDrag={setDragging} dragging={Boolean(dragging?.phrase)}
+              onPlace={phrase => setModal({ type: 'place', phrase })} />}
             <div className="grid-scroll">
               <div className="frame-grid" style={{ gridTemplateColumns: 'repeat(' + frame.columns.length + ', minmax(150px, 1fr))' }}>
                 {frame.columns.map((column, col) => <div key={col} className={'column-title ' + colors[col % colors.length]}>
                   <div className="column-heading">
-                  <textarea id={'column-' + col} rows={1} aria-label={'Column ' + (col + 1) + ' title'} value={column.title} lang={frame.lang} maxLength={100}
+                  <textarea id={'column-' + col} rows={1} aria-label={'Column ' + (col + 1) + ' title'} value={column.title} lang="en" maxLength={100}
                     onChange={e => setFrame(current => ({ ...current, columns: current.columns.map((item, index) => index === col ? { ...item, title: e.target.value } : item) }))} />
                     <small>{roles[column.role][0]}</small>
                     {baseLanguage(frame.lang) === 'de' && column.role === 'reason-clause' && <small>{germanReason}</small>}
                     <select className="role-select" aria-label={'Grammar role for column ' + (col + 1)} value={column.role} onChange={e => {
                       const role = e.target.value
                       setFrame(current => ({ ...current, columns: current.columns.map((item, index) => index !== col ? item : {
-                        ...item, role, title: item.title === heading(item.role, current.lang) || item.title === 'New column' ? heading(role, current.lang) : item.title,
+                        ...item, role, title: item.title === heading(item.role) || item.title === 'New column' ? heading(role) : item.title,
                       }) }))
                     }}>
                       {roleIds.map(role => <option value={role} key={role}>{roles[role][0]}</option>)}
@@ -366,12 +461,19 @@ function App() {
                     const key = row + ':' + col
                     return <div key={col} className={'grid-cell ' + colors[col % colors.length] + (dropCell === key && dragging ? ' drop-zone' : '')}
                       onDragOver={e => { if (dragging) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropCell(key) } }}
-                      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropCell(current => current === key ? '' : current) }}
-                      onDrop={e => { if (dragging) { e.preventDefault(); moveCard(e.dataTransfer.getData('text/plain'), col, row) } }}>
+                      onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDropCell(current => current === key ? '' : current) }}
+                      onDrop={e => { if (dragging) { e.preventDefault(); dropIntoCell(col, row) } }}>
                       <div className="cell-cards">
-                        {cell.map(card => <div key={card.id} id={'card-' + card.id}><Card card={card} lang={frame.lang} langName={langName} update={updateCard}
+                        {cell.map(card => <div key={card.id} id={'card-' + card.id} className={dragging?.card && dragging.card !== card.id ? 'join-drop-target' : undefined}
+                          onDrop={event => {
+                            const source = dragging?.card && frame.cards.find(item => item.id === dragging.card)
+                            if (!canJoinCards(source, card)) return
+                            event.preventDefault()
+                            event.stopPropagation()
+                            reviewJoin(source, card)
+                          }}><Card card={card} lang={frame.lang} langName={langName} update={updateCard}
                           onNext={() => findPicture(card, true)} onUpload={file => uploadPicture(card, file)}
-                          remove={() => removeCard(card)} onDrag={setDragging}
+                          remove={() => removeCard(card)} onDrag={id => setDragging(id ? { card: id } : null)}
                           onImage={() => setModal({ type: 'image', card: card.id })} onMove={() => setModal({ type: 'move', card: card.id })} /></div>)}
                       </div>
                       <div className="cell-actions">
@@ -383,13 +485,20 @@ function App() {
                 </div>)}
               </div>
             </div>
-            <div className="workspace-footer"><p><GripVertical size={16} /> Drag cards to move them. Click any phrase to edit it.</p>
+            <div className="workspace-footer"><p><GripVertical size={16} /> Drag into a cell to move a card, or onto another card to join them.</p>
               <Credit cards={frame.cards} /></div>
           </section>
         </div>
       </main>
     </div>
 
+    {modal?.type === 'layouts' && <LayoutPicker layouts={modal.layouts} detected={modal.detected} onChoose={useLayout} onClose={closeModal} />}
+    {modal?.type === 'patterns' && <SavePatternDialog
+      tracks={tracks.map((_, row) => ({ row, slots: sentencePattern(frame, row) })).filter(track => track.slots.length >= 2)}
+      patterns={patterns.filter(pattern => pattern.lang === frame.lang)}
+      onSave={savePattern} onRemove={pattern => {
+        if (storePatterns(patterns.filter(item => item.id !== pattern.id))) notify('Pattern removed.', () => storePatterns([...patterns]))
+      }} onClose={closeModal} />}
     {modal?.type === 'present' && <Presentation frame={frame} onClose={closeModal} />}
     {modal?.type === 'export' && <ExportDialog frame={frame} onClose={closeModal} onNotify={notify} />}
     {modal?.type === 'keywords' && <KeywordsDrawer frame={frame} input={input} col={modal.col} row={modal.row}
@@ -403,8 +512,17 @@ function App() {
         try { updateCard(id, { ...patch, image: await keepImage(patch.image) }) }
         catch { notify('This picture could not be saved. Try another one.') }
       }} />}
-    {modal?.type === 'move' && activeCard && <MoveDialog card={activeCard} frame={frame} onClose={closeModal} onMove={(col, row) => {
-      moveCard(activeCard.id, col, row)
+    {modal?.type === 'move' && activeCard && <PlacementDialog phrase={activeCard} frame={frame} onClose={closeModal}
+      onJoin={destination => reviewJoin(activeCard, destination)} onPlace={(col, row) => {
+        moveCard(activeCard.id, col, row)
+        closeModal()
+      }} />}
+    {modal?.type === 'join' && canJoinCards(activeCard, joinDestination) && <JoinCardsDialog
+      frame={frame} source={activeCard} destination={joinDestination} onClose={closeModal}
+      onMove={() => { moveCard(activeCard.id, joinDestination.col, joinDestination.row); closeModal() }}
+      onJoin={wholeColumns => joinCards(activeCard, joinDestination, wholeColumns)} />}
+    {modal?.type === 'place' && <PlacementDialog phrase={modal.phrase} frame={frame} adding onClose={closeModal} onPlace={(col, row) => {
+      addCard(col, row, modal.phrase.target, modal.phrase.english)
       closeModal()
     }} />}
     {toast && <div className="toast" role="status"><Check size={17} /><span>{toast.message}</span>

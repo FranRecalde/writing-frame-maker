@@ -33,22 +33,80 @@ const unique = values => [...new Set(values)]
 const trimSentence = text => text.trim().replace(/[.]+$/, '')
 const capitalize = text => text.replace(/^(\P{L}*)(\p{L})/u, (_, head, letter) => head + letter.toUpperCase())
 const punctuate = text => text && !/[.!?…]$/.test(text) ? text + '.' : text
-function phrase(chunks, field, omit = -1, lang) {
-  const german = field === 'target' && baseLanguage(lang) === 'de'
+export function phrase(chunks, field, omit = -1, lang) {
+  const language = baseLanguage(lang)
+  const german = field === 'target' && language === 'de'
+  const englishFromGerman = field === 'english' && language === 'de'
+  const french = field === 'target' && language === 'fr'
+  if (englishFromGerman) {
+    const verb = chunks.findIndex(card => card.englishVerbFirst)
+    let position = verb
+    while (position > 0 && chunks[position - 1].englishAfterVerb) position--
+    if (position < verb) chunks = [...chunks.slice(0, position), chunks[verb], ...chunks.slice(position, verb), ...chunks.slice(verb + 1)]
+  }
+  if (field === 'english' && language === 'fr' && chunks.some(card => card.englishAfterObject)) {
+    const quantity = chunks.findIndex(card => card.englishAfterObject)
+    chunks = [...chunks]
+    if (quantity < chunks.length - 1) {
+      const [card] = chunks.splice(quantity, 1)
+      chunks.splice(quantity + 1, 0, card)
+    }
+  }
   return chunks.map((card, i) => {
-    const value = i === omit ? '__________' : card[field].trim()
-    const clause = /^(weil|denn|da|aber|sondern)\s/i.test(card[field])
-    const afterSubordinate = /^weil\s/i.test(chunks[i - 1]?.[field] ?? '') && /^(und|aber|oder)\s/i.test(card[field])
-    return german && i > 0 && (clause || afterSubordinate) && !/[,;:]$/.test(chunks[i - 1][field].trim()) ? ', ' + value : value
-  }).join(' ').replace(/\s+([,.!?;:])/g, '$1')
+    let value = i === omit ? '__________' : card[field].trim()
+    if (field === 'english' && card.englishOmit) return ''
+    if (field === 'english' && language === 'fr') {
+      if (card.englishBeforeNoun && i > 0) return ''
+      if (chunks[i + 1]?.englishBeforeNoun) {
+        const adjective = chunks[i + 1].english.trim()
+        const article = /^(a|an|the|some)\s+/i.exec(value)
+        const determiner = article && (/^an?$/i.test(article[1]) ? (/^[aeiou]/i.test(adjective) ? 'an' : 'a') : article[1])
+        value = article ? determiner + ' ' + adjective + ' ' + value.slice(article[0].length) : adjective + ' ' + value
+      }
+    }
+    if (field === 'target' && i > 0 && card.lowercaseWhenJoined && !/[.!?…]$/.test(chunks[i - 1].target.trim())) {
+      value = value.replace(french ? /^\p{Lu}(?=['’]?\p{Ll})/u : /^\p{Lu}(?=\p{Ll})/u, letter => letter.toLowerCase())
+    }
+    const clause = /^(weil|denn|da|aber|sondern|obwohl|wenn|dass)\s/i.test(card[field]) ||
+      /^(?:um|ohne|statt|anstatt) .+ \bzu \S+/i.test(card[field])
+    const afterSubordinate = /^(?:weil|da|obwohl|wenn|dass)\s/i.test(chunks[i - 1]?.[field] ?? '') && /^(und|aber|oder)\s/i.test(card[field])
+    const previous = chunks[i - 1]
+    const needsComma = german && (clause || afterSubordinate || card.commaBeforeTarget || previous?.commaAfterTarget) || previous?.commaAfter
+    if (field === 'english' && language === 'fr' && previous &&
+      /(?:\bto|^(?:I|we|you|he|she|they) (?:can|must|should|could))$/i.test(previous.english.trim())) {
+      value = value.replace(/^to\s+/i, '')
+    }
+    if (englishFromGerman && card.englishVerbFirst && previous && /\b(?:to|will|would|can|could|should|must)\b[ ,]*$/i.test(previous.english.trim())) {
+      value = value.replace(/^to\s+/i, '')
+    }
+    return previous && needsComma && !/[,;:]$/.test(previous[field].trim()) ? ', ' + value : value
+  }).filter(Boolean).reduce((text, value) => {
+    if (!text) return value
+    if (french) {
+      const head = /^(?:[aeiouyàâäéèêëîïôöùûüœæ])/i.test(value)
+      if (/^ils?\b/i.test(value) && /\bsi$/i.test(text)) return text.slice(0, -1) + '’' + value
+      if (head && /\b(?:que|de|puisque)$/.test(text)) return text.replace(/e$/, '’') + value
+      if (/\b(?:qu|d|puisqu)['’]$/i.test(text)) {
+        if (head || /^[h_]/i.test(value)) return text + value
+        return text.replace(/['’]$/, 'e ') + value
+      }
+      if (/['’]$/.test(text)) return text + value
+    }
+    return text + ' ' + value
+  }, '').replace(/\s+([,.!?;:])/g, '$1')
 }
 
 export function sentence(chunks, lang) {
   return {
     chunks,
-    target: punctuate(capitalize(phrase(chunks, 'target', -1, lang))),
-    english: punctuate(capitalize(phrase(chunks, 'english'))),
+    target: finishSentence(phrase(chunks, 'target', -1, lang), chunks, lang),
+    english: finishSentence(phrase(chunks, 'english', -1, lang), chunks, lang),
   }
+}
+
+function finishSentence(value, chunks, lang) {
+  const text = capitalize(baseLanguage(lang) === 'de' ? value.replace(/,$/, '') : value)
+  return chunks.some(card => card.question) ? text.replace(/[.!?]+$/, '') + '?' : punctuate(text)
 }
 
 export function generateSentences(frame, seed, limit = 4) {
@@ -158,7 +216,7 @@ export function buildDeck(frame, seed, choices = allChoices, options = {}) {
 
   const targets = sentences.slice(0, 3)
   const gapIndex = item => Math.min(item.chunks.length - 1, Math.floor(item.chunks.length / 2))
-  const blank = item => punctuate(capitalize(phrase(item.chunks, 'target', gapIndex(item), frame.lang)))
+  const blank = item => finishSentence(phrase(item.chunks, 'target', gapIndex(item), frame.lang), item.chunks, frame.lang)
   const words = text => text.match(/[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}]+)*/gu) ?? []
   const permute = (values, separator) => {
     const mixed = shuffle(values)

@@ -34,7 +34,7 @@ function chrome(ppt, slide, data, name, number) {
   text(slide, data.title, 0.55, 0.59, 12.25, 0.62, { fontSize: 32, bold: true })
   if (data.subtitle) text(slide, data.subtitle, 0.57, 1.28, 12.15, 0.35, { fontSize: 16, color: muted })
   rectangle(ppt, slide, 0.55, 7.03, 12.23, 0.015, 'DED9EB')
-  text(slide, name + '  ·  Writing Frame Maker', 0.55, 7.13, 5.8, 0.22, { fontSize: 10, color: muted })
+  text(slide, name + '  ·  Framer', 0.55, 7.13, 5.8, 0.22, { fontSize: 10, color: muted })
   text(slide, String(number), 12.3, 7.13, 0.45, 0.22, { align: 'right', fontSize: 10, color: muted })
 }
 
@@ -234,7 +234,7 @@ export async function createPowerPoint(frame, slides, options = {}, load = loadI
   ppt.defineLayout({ name: 'Classroom', width: worksheet ? 8.27 : W, height: worksheet ? 11.69 : H })
   ppt.layout = 'Classroom'
   ppt.title = frame.name
-  ppt.author = 'Writing Frame Maker'
+  ppt.author = 'Framer'
   ppt.subject = languageName(frame.lang, frame.langName) + ' sentence builder and classroom activities'
   ppt.lang = frame.lang
 

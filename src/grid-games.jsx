@@ -1,24 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleMinus, Coins, Gem, KeyRound, Lightbulb, RotateCcw } from 'lucide-react'
+import { CircleMinus, Coins, Gem, KeyRound, Lightbulb, RotateCcw, Swords } from 'lucide-react'
+import { generateSentences } from './activities.js'
 import { maskText } from './model.js'
-import { battleMoves, battleResult, claimTreasure, defaultTreasureSeconds, expandWordBattle, settleTreasureAnswer, teams, tileLabel, tilePhrases, treasureRewards, treasureSeconds, treasureSizes, wordBattle } from './game-rules.js'
+import { battleOptions, claimTreasure, defaultTreasureSeconds, expandWordBattle, nextPhrase, settleBattleAnswer, settleTreasureAnswer, teams, tileLabel, tilePhrases, treasureRewards, treasureSeconds, treasureSizes, wordBattle } from './game-rules.js'
 import { GameHeading, GameOptions, instruction, otherSide, Phrase, promptDefaults, Scoreboard, useSavedGame } from './game-controls.jsx'
 
-function PhraseGrid({ title, rows, columns, words, owners, pending, legal, side, lang, onChoose, bottomUp, rewards }) {
+function PhraseGrid({ title, rows, columns, words, owners, pending, legal, side, lang, onChoose, bottomUp, rewards,
+  challenging = false, winningLine, connected }) {
   return <div className={'phrase-grid' + (bottomUp ? ' battle-grid' : ' treasure-grid')}
-    style={{ '--tile-columns': columns }} aria-label={title + ' board'} role="group">
+    style={{ '--tile-columns': columns, '--tile-rows': rows }} aria-label={title + ' board'} role="group">
     {words.map((phrase, index) => {
       const label = tileLabel(index, columns, rows, bottomUp)
       const owner = owners[index]
       const claimed = owner !== null
       const reward = rewards?.[index]
       const contents = claimed && rewards ? rewardName(reward) : bottomUp ? '' : phrase?.[side]
-      const description = [label, contents, claimed ? teams[owner] : null].filter(Boolean).join(' · ')
+      const challengeable = challenging && legal.has(index)
+      const cutOff = claimed && connected && !connected[owner].has(index)
+      const winning = winningLine?.includes(index)
+      const description = [label, contents, claimed ? teams[owner] : null, cutOff ? 'cut off from its starting edge' : null,
+        challengeable ? 'available to challenge' : null, winning ? 'winning route' : null].filter(Boolean).join(' · ')
       return <button key={index} type="button" lang={!contents || claimed && rewards ? 'en' : side === 'target' ? lang : 'en'}
-        className={'phrase-tile' + (claimed ? ' claimed team-' + owner : '') + (pending === index ? ' tile-pending' : '')}
+        className={'phrase-tile' + (claimed ? ' claimed team-' + owner : '') + (pending === index ? ' tile-pending' : '') +
+          (challengeable ? ' battle-challengeable' : '') + (cutOff ? ' battle-cut-off' : '') + (winning ? ' battle-winning-tile' : '')}
         aria-label={description}
-        disabled={!legal.has(index) || claimed} onClick={() => onChoose(index)}>
+        disabled={!legal.has(index) || (claimed && !challengeable)} onClick={() => onChoose(index)}>
         <span className="tile-coordinate">{label}</span>
+        {challengeable && <Swords className="battle-tile-swords" size={16} aria-hidden="true" />}
         {claimed && rewards && <RewardIcon reward={reward} />}
         {contents && <span className="tile-word">{contents}</span>}
       </button>
@@ -38,69 +46,108 @@ function TilePrompt({ pending, state, lang, name, audio, turn, onReveal, onCorre
   return <div className={'class-game-card tile-prompt' + (large ? ' battle-prompt' : '')} ref={prompt}
     tabIndex={large ? -1 : undefined} aria-labelledby="tile-prompt-title">
     <div className="tile-prompt-header">
-      <h3 id="tile-prompt-title">{pending.label} · {instruction(state.side, state.response, name)}</h3>
+      <h3 id="tile-prompt-title">{pending.challenge ? 'Challenge ' : ''}{pending.label} · {instruction(state.side, state.response, name)}</h3>
       {countdown}
     </div>
     <Phrase phrase={phrase} side={state.side} revealed={pending.revealed} lang={lang} name={name}
       onReveal={onReveal} onListen={audio.enabled ? () => audio.play(phrase, state.side, lang, name) : undefined} />
     {pending.clue && <p className="treasure-clue"><Lightbulb size={17} /> <span>Clue <strong lang={answer === 'target' ? lang : 'en'}>{maskText(phrase[answer], 'ends')}</strong></span></p>}
     <div className="class-game-actions">
-      <button type="button" className={'btn team-button team-' + turn} onClick={onCorrect}>Correct · claim square</button>
-      <button type="button" className="btn secondary" onClick={onPass}>Pass turn</button>
+      <button type="button" className={'btn team-button team-' + turn} onClick={onCorrect}>
+        {pending.challenge ? 'Correct · flip tile' : 'Correct · claim square'}
+      </button>
+      <button type="button" className="btn secondary" onClick={onPass}>{pending.challenge ? 'Incorrect · use challenge' : 'Pass turn'}</button>
     </div>
   </div>
 }
 
-const newBattle = { ...promptDefaults, words: [], owners: [], turn: 1, pending: null, result: null }
+const newBattle = { ...promptDefaults, words: [], owners: [], turn: 1, pending: null, result: null,
+  challenges: [true, true], challengePhrases: [] }
 
-export function WordBattle({ phrases, lang, name, audio }) {
+export function WordBattle({ frame, phrases, lang, name, audio }) {
   const { columns, rows } = wordBattle
   const [state, save] = useSavedGame('battle', newBattle, expandWordBattle)
-  const { owners, turn, pending, result } = state
-  const moves = result ? [] : battleMoves(owners, turn)
-  const legal = new Set(pending ? [] : moves)
+  const [challengeMode, setChallengeMode] = useState(false)
+  const { owners, turn, pending, result, challenges } = state
+  const options = teams.map((_, side) => battleOptions(owners, side, challenges[side]))
+  const { claims, challenges: targets } = options[turn]
+  const connected = options.map(option => option.connected)
+  const challenging = challengeMode && targets.length > 0
+  const legal = new Set(pending || result ? [] : challenging ? targets : claims)
 
   function start() {
     if (!phrases.length) return
+    const challengePhrases = generateSentences(frame, 41, 12)
+      .filter(({ chunks }) => chunks.length > 1).map(({ target, english }) => ({ target, english }))
     save({ ...newBattle, side: state.side, response: state.response,
-      words: tilePhrases(phrases, columns * rows), owners: Array(columns * rows).fill(null), lang, name })
+      words: tilePhrases(phrases, columns * rows), owners: Array(columns * rows).fill(null), lang, name, challengePhrases })
   }
 
   function choose(index) {
     if (!legal.has(index)) return
-    const phrase = state.words[index]
-    save({ ...state, pending: { index, label: tileLabel(index, columns, rows, true), phrase } })
+    const original = state.words[index]
+    let phrase = original
+    if (challenging) {
+      const pool = state.challengePhrases.length ? state.challengePhrases : state.words
+      const alternatives = pool.filter(phrase => phrase.target !== original.target || phrase.english !== original.english)
+      phrase = nextPhrase(alternatives.length ? alternatives : pool, state.previousChallenge)
+    }
+    save({ ...state, pending: { index, label: tileLabel(index, columns, rows, true), phrase, challenge: challenging } })
+    setChallengeMode(false)
     audio.play(phrase, state.side, state.lang, state.name)
   }
 
   function resolve(correct) {
-    if (!pending) return
-    const next = [...owners]
-    if (correct) next[pending.index] = turn
-    save({ ...state, owners: next, turn: 1 - turn, pending: null,
-      result: correct ? battleResult(next, turn, pending.index) : null })
+    const settled = settleBattleAnswer(state, correct)
+    if (settled !== state) save(settled)
   }
 
   const title = 'Word Battle'
   return <section className="class-game tile-game" aria-label={title}>
-    <GameHeading title={title} audio={audio} active={!!state.words.length} onRestart={() => save({ ...newBattle, side: state.side, response: state.response })}
+    <GameHeading title={title} audio={audio} active={!!state.words.length} onRestart={() => {
+      setChallengeMode(false)
+      save({ ...newBattle, side: state.side, response: state.response })
+    }}
       team={result ? result.winner ?? undefined : turn}
       status={result ? result.winner === null ? 'Draw · both teams are blocked' : teams[result.winner] + ' wins!' : teams[turn] + ' team’s turn'} />
     <GameOptions name={state.name ?? name} state={state} save={save} disabled={!!pending} />
     <details className="class-game-rules">
       <summary>How to play</summary>
-      <p>Blue starts on the left and Red starts on the right. Call a square on your starting edge. After your first claim, choose an open square that touches any of your squares by an edge or a corner. Answer correctly to claim it. The first team to reach the opposite edge wins.</p>
+      <ol className="battle-rules-list">
+        <li><strong>Cross the board.</strong> Blue goes from left to right. Red goes from right to left. Claim your first tile on your starting edge. Then answer correctly to claim an open tile touching your connected route. Edges and corners both count.</li>
+        <li><strong>Challenge once per team.</strong> Choose <em>Challenge a tile</em> and pick a highlighted opponent tile touching your route. Translate the new prompt to flip the tile. Either answer uses your challenge and ends your turn.</li>
+        <li><strong>Stay connected.</strong> Only tiles linked to your starting edge can extend your route. Reach the far edge to win. If neither team can move or challenge, the furthest connected route wins. Equal progress is a draw.</li>
+      </ol>
+      <div className="battle-rule-example" aria-hidden="true">
+        <span className="team-1">B1</span><span className="team-1">B2</span>
+        <span className="team-0 battle-example-target">B3 <Swords size={13} /></span><span>B4</span>
+      </div>
+      <p className="battle-rule-caption">Example: Blue’s route reaches B2, so Blue can challenge Red on B3.</p>
     </details>
     {state.words.length ? <>
-      {pending && <TilePrompt pending={pending} state={state} lang={state.lang} name={state.name} audio={audio} turn={turn} large
+      {pending && <TilePrompt pending={pending} state={pending.challenge ? { ...state, response: 'translate' } : state}
+        lang={state.lang} name={state.name} audio={audio} turn={turn} large
         onReveal={() => save({ ...state, pending: { ...pending, revealed: true } })} onCorrect={() => resolve(true)} onPass={() => resolve(false)} />}
-      <div className="battle-sides"><strong className="team-1">Blue starts here</strong><strong className="team-0">Red starts here</strong></div>
+      <div className="battle-toolbar">
+        <div className="battle-team team-1"><strong>Blue → right edge</strong><span>{challenges[1] ? '1 challenge left' : 'Challenge used'}</span></div>
+        {!pending && !result && <button type="button" className={'btn ' + (challenging ? 'primary' : 'secondary')}
+          aria-pressed={challenging} disabled={!targets.length} onClick={() => setChallengeMode(mode => !mode)}>
+          <Swords size={17} /> {challenging ? 'Cancel challenge' : 'Challenge a tile'}
+        </button>}
+        <div className="battle-team team-0"><strong>← Red heads left</strong><span>{challenges[0] ? '1 challenge left' : 'Challenge used'}</span></div>
+      </div>
+      {!pending && !result && <p className="battle-move-hint" role="status">{challenging ? 'Choose a highlighted opponent tile.'
+        : !challenges[turn] ? teams[turn] + ' has used its challenge.'
+        : targets.length ? 'Challenge a tile now, or save it for later.' : 'Reach an opponent tile to use your challenge.'}</p>}
       <PhraseGrid title={title} rows={rows} columns={columns} words={state.words} owners={owners} pending={pending?.index}
-        legal={legal} onChoose={choose} bottomUp />
-      {!pending && !moves.length && <div className="class-game-card battle-status">
-        <p>{result ? result.winner === null ? 'Neither team can extend its path.' : teams[result.winner] + ' reached the opposite edge.'
-          : teams[turn] + ' has no available squares.'}</p>
-        {!result && <button type="button" className="btn secondary" onClick={() => save({ ...state, turn: 1 - turn })}>Pass turn</button>}
+        legal={legal} onChoose={choose} bottomUp challenging={challenging} winningLine={result?.line} connected={connected} />
+      {!pending && (result || !claims.length) && <div className="class-game-card battle-status">
+        <p>{result ? result.winner === null ? 'Both teams are blocked with equal progress.'
+          : teams[result.winner] + (result.byProgress ? ' made it furthest across the board.' : ' connected both edges.')
+          : targets.length ? 'There are no open moves. Use your challenge to try to extend your route.'
+            : teams[turn] + ' has no available tiles.'}</p>
+        {!result && !targets.length && <button type="button" className="btn secondary"
+          onClick={() => save({ ...state, turn: 1 - turn })}>Pass turn</button>}
       </div>}
     </> : <StartBoard phrases={phrases} start={start} />}
   </section>
